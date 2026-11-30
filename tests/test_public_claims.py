@@ -18,6 +18,9 @@ import main  # noqa: E402
 FORBIDDEN = [
     "90-day", "90 days", '"retention_days": 90', "Precision: 1.000", '"precision": 1.0', "Avg latency: ~200ms",
     "never stored", "Raw input never stored", "EU AI Act compliant", "EU-AI-Act compliant", "latency_ms\": 200",
+    "only PII sanitizer", "The only PII", "Every paid sanitization", "Every sanitization anchored",
+    "verifiable forever", "Verifiable forever", "forever.", "uptime_percent", "99.9",
+    "enforcement August 2, 2026", "2026-08-02", "Immutable proof", "immutable audit trail", "hash commits input to output",
 ]
 
 
