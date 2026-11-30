@@ -4,7 +4,7 @@
 
 import json
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 router = APIRouter()
 
@@ -39,6 +39,14 @@ MCP_MANIFEST = {
         }
     ]
 }
+
+
+# ADITIVO (Fase 3): la especificacion MCP exige la clave camelCase `inputSchema` en cada herramienta
+# (el SDK de TypeScript rechaza tools/list sin ella). Se agrega junto a `input_schema`, que se conserva
+# para no romper a los clientes que ya la leen. Ambas apuntan al mismo objeto, no pueden desalinearse.
+for _tool in MCP_MANIFEST["tools"]:
+    if "inputSchema" not in _tool and "input_schema" in _tool:
+        _tool["inputSchema"] = _tool["input_schema"]
 
 
 @router.get("/mcp")
@@ -106,6 +114,10 @@ async def mcp_execute(request: Request):
                 }
             })
 
+        # ping: la especificacion pide responder con resultado vacio
+        if method == "ping":
+            return JSONResponse(content={"jsonrpc": "2.0", "id": request_id, "result": {}})
+
         # Lista de herramientas disponibles
         if method == "tools/list":
             return JSONResponse(content={
@@ -152,9 +164,9 @@ async def mcp_execute(request: Request):
                     "error": {"code": -32000, "message": "Service temporarily unavailable."}
                 })
 
-        # Notificaciones — no requieren respuesta
+        # Notificaciones — no requieren respuesta. Streamable HTTP: 202 Accepted sin cuerpo.
         if method.startswith("notifications/"):
-            return JSONResponse(content={})
+            return Response(status_code=202)
 
         return JSONResponse(content={
             "jsonrpc": "2.0",
