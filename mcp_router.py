@@ -61,7 +61,10 @@ async def _execute_sanitize(tool_input: dict):
     if not text:
         return {"sanitized_content": "", "safety_score": 0.0, "risk_category": "CLEAN", "entities_removed": False}
 
-    tx_hash = tool_input.get("tx_hash", "TRIAL").upper()
+    # Se conserva mayusculas/minusculas del tx_hash: las firmas de Solana (base58) distinguen
+    # mayusculas, asi que solo se compara en mayusculas contra la palabra TRIAL.
+    tx_raw = str(tool_input.get("tx_hash") or "TRIAL").strip() or "TRIAL"
+    tx_hash = tx_raw.upper()
     wallet = tool_input.get("wallet_address", "mcp-agent")
 
     if tx_hash == "TRIAL":
@@ -69,6 +72,23 @@ async def _execute_sanitize(tool_input: dict):
         if used >= TRIAL_QUOTA:
             raise Exception("QUOTA_EXHAUSTED")
         await increment_trial(wallet)
+    else:
+        # Antes, cualquier tx_hash distinto de TRIAL se saltaba cuota y pago. Ahora sigue el mismo
+        # camino que /sanitize (modo PAGADO): reuso -> contar uso; primer uso -> verificar on-chain.
+        from main import (check_replay, get_paid_count, PAID_QUOTA, base_verify, helius_verify,
+                          register_tx_hash, increment_paid)
+        if await check_replay(tx_raw):
+            if await get_paid_count(tx_raw) >= PAID_QUOTA:
+                raise Exception("QUOTA_EXHAUSTED")
+        else:
+            is_base = tx_raw.lower().startswith("0x") and len(tx_raw) == 66 and all(
+                c in "0123456789abcdef" for c in tx_raw[2:].lower())
+            valid, _amount = await (base_verify(tx_raw) if is_base else helius_verify(tx_raw))
+            if not valid:
+                # Mismo mensaje/forma de error que la cuota agotada: lleva la direccion de pago.
+                raise Exception("QUOTA_EXHAUSTED: payment not verified")
+            await register_tx_hash(tx_raw)
+        await increment_paid(tx_raw)
 
     result = await gpt_sanitize(text)
     entities = result.get("entities", [])
