@@ -55,6 +55,19 @@ def test_records_hashed_ip_and_no_query(captured):
     assert rec["has_payment"] is False
 
 
+def test_records_duration_ms(captured):
+    _call("/mcp")
+    assert isinstance(captured[0]["duration_ms"], int)
+    assert 0 <= captured[0]["duration_ms"] < 5000
+
+
+def test_build_record_without_duration_has_no_key():
+    from starlette.requests import Request as R
+
+    req = R({"type": "http", "method": "GET", "path": "/x", "headers": [], "query_string": b""})
+    assert "duration_ms" not in request_meta.build_record(req, 200)
+
+
 def test_salt_changes_hash(captured, monkeypatch):
     monkeypatch.setenv("IP_HASH_SALT", "s3")
     _call("/mcp", headers={"x-forwarded-for": "203.0.113.7"})
