@@ -138,6 +138,9 @@ app.include_router(mcp_router)
 import request_meta
 request_meta.install(app)
 
+# Capa 1 en sombra (aditivo, APAGADA por defecto: SHADOW_L1_ENABLED=true para encender). Se usa en /sanitize.
+import shadow_layer1
+
 @app.get("/llms.txt")
 async def llms_txt():
     """Standard llms.txt for LLM and agent discovery."""
@@ -2583,6 +2586,10 @@ async def sanitize(
                 "category": cat,
                 "redacted_text": str(ent.get("redacted_text") or ""),
             })
+
+    # Capa 1 en sombra (aditivo, apagada por defecto; ver shadow_layer1.py). Solo compara y guarda
+    # conteos; no cambia nada de lo que sigue. Cualquier error se traga dentro de observe().
+    shadow_layer1.observe(req.text, entities_list, context)
 
     # Detect failsafe path — the parser sets a single sanitizer_failsafe
     # entity covering the whole input. Don't run the enforcer in that case;
