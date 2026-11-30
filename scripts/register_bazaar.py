@@ -13,7 +13,7 @@ ENDPOINTS = [
     {
         "url": f"{BASE_URL}/sanitize",
         "name": "TrustBoost /sanitize — PII Sanitizer (pay-per-call)",
-        "description": "PII sanitization for autonomous AI agent pipelines. Redacts emails, phones, national IDs, API keys, financial data before LLM calls. Pay-per-call $0.01 USDC via x402 on Base and Solana. 50 free TRIAL sanitizations. Immutable proof anchored on Solana. EU AI Act Art.10 compliant.",
+        "description": "PII sanitization for autonomous AI agent pipelines. Redacts emails, phones, national IDs, API keys, financial data before LLM calls. Pay-per-call $0.01 USDC via x402 on Base and Solana. 50 free TRIAL sanitizations. Optional Solana-anchored receipt for paid calls (best-effort). Built to support EU AI Act documentation (not a certification).",
         "category": "privacy",
     },
     {

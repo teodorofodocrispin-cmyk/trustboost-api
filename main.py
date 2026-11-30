@@ -150,7 +150,7 @@ async def llms_txt():
     return PlainTextResponse("""# TrustBoost PII Sanitizer
 
 > Privacy firewall for autonomous AI agent pipelines.
-> Every paid sanitization anchored on Solana. Verifiable forever.
+> Paid sanitizations are anchored on Solana as a Memo receipt (best-effort).
 
 ## What TrustBoost does
 
@@ -277,12 +277,15 @@ general, legal, financial, medical, code
 
 ## Proof of Sanitization
 
-Anchored on Solana via Helius. Verifiable at /verify/{anchor_tx}.
-Supports EU AI Act Articles 12, 13, 26.
+Paid calls are anchored on Solana as a Memo receipt (best-effort: the response carries
+proof_of_sanitization only when anchoring succeeds). The receipt holds a hash of wallet,
+timestamp, score, category and text length, never the text. Verify at /verify/{anchor_tx}.
+Intended to support EU AI Act Articles 12, 13, 26 documentation (not a certification).
 
 ## Compliance
 
-GDPR, LGPD, CCPA, APPI, EU AI Act 2026
+Frameworks this service is designed to help with: GDPR, LGPD, CCPA, APPI, EU AI Act.
+Not a certification, audit or legal advice.
 
 ## Resources
 
@@ -343,7 +346,7 @@ async def erc8004_agent_card():
     return {
         "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
         "name": "TrustBoost",
-        "description": "PII sanitization for autonomous AI agent pipelines with on-chain proof. Every paid sanitization returns a cryptographic receipt (hash commits input to output), anchored and verifiable forever. The only PII sanitizer with on-chain attestation. Pay-per-call via x402.",
+        "description": "PII sanitization for autonomous AI agent pipelines with optional on-chain receipts. Paid sanitizations are anchored on Solana as a Memo receipt (best-effort). Pay-per-call via x402.",
         "image": "https://api.trustboost.dev/logo.png",
         "services": [
             {"name": "MCP", "endpoint": "https://api.trustboost.dev/mcp", "version": "2025-06-18"},
@@ -364,8 +367,8 @@ async def erc8004_agent_card():
         ],
         "supportedTrust": ["reputation", "crypto-economic"],
         "validation": {
-            "method": "on-chain proof per call",
-            "description": "Each paid sanitization anchors a receipt tx; verify at https://api.trustboost.dev/verify/{anchor_tx}",
+            "method": "on-chain receipt for paid calls (best-effort)",
+            "description": "Paid sanitizations are anchored as a receipt tx when anchoring succeeds; verify at https://api.trustboost.dev/verify/{anchor_tx}",
         },
     }
 
@@ -381,7 +384,7 @@ async def agent_card():
         "schema_version": "v1",
         "name": "TrustBoost PII Sanitizer",
         "tagline": "Privacy firewall for autonomous AI agent pipelines",
-        "description": "TrustBoost sanitizes PII from text before it reaches LLMs. Every paid sanitization is anchored on Solana — verifiable by anyone, forever. The only PII sanitizer with on-chain proof.",
+        "description": "TrustBoost sanitizes PII from text before it reaches LLMs. Paid sanitizations are anchored on Solana as a Memo receipt (best-effort), publicly checkable.",
         "version": "2.6.0",
         "category": "privacy",
         "subcategory": "pii-sanitization",
@@ -457,12 +460,12 @@ async def agent_card():
             "proof_explorer": "https://solscan.io/tx/{anchor_tx}",
             "score_endpoint": "https://api.trustboost.dev/score/{wallet_address}",
             "score_tiers": ["NEW", "ACTIVE", "VERIFIED", "TRUSTED"],
-            "description": "Every paid sanitization is anchored on Solana. Verifiable by any agent independently."
+            "description": "Paid sanitizations are anchored on Solana as a Memo receipt (best-effort); anyone can check the transaction."
         },
         "performance": {
             "latency_ms": 2900,
             "latency_note": "Median measured 2026-11-30 from Bogota in default (OpenAI) mode, network included. X-TB-Mode: local runs in milliseconds.",
-            "uptime_percent": 99.9,
+            "uptime_note": "Uptime is not measured or guaranteed yet.",
             "infrastructure": "FastAPI + Supabase + Render (AWS)"
         },
         "integration": {
@@ -513,7 +516,7 @@ async def agent_card():
             {
                 "id": "verify_proof",
                 "name": "Proof of Sanitization Verification",
-                "description": "Verifies a Proof of Sanitization anchored on Solana. Returns immutable audit trail for EU AI Act compliance.",
+                "description": "Verifies a Proof of Sanitization anchored on Solana. Returns the audit record (intended to support EU AI Act documentation; not a certification).",
                 "tags": ["proof", "solana", "audit", "eu-ai-act", "compliance"],
                 "inputModes": ["text/plain"],
                 "outputModes": ["application/json"]
@@ -2408,7 +2411,7 @@ async def sanitize(
                         "step1": f"Send 149 USDC to {PAYMENT_WALLET} on Solana mainnet",
                         "step2": "Use the resulting tx_hash in your request",
                         "quota": 10000,
-                        "proof": "Every sanitization anchored on Solana — verifiable at /verify/{anchor_tx}"
+                        "proof": "Paid sanitizations are anchored on Solana as a best-effort Memo receipt — check at /verify/{anchor_tx}"
                     }
                 }
             },
@@ -2690,7 +2693,9 @@ async def sanitize(
         },
         "sanitization_hash": sanitization_hash,
         "eu_ai_act": {
+            "supports_articles": ["Art. 4", "Art. 13"],
             "compliant_articles": ["Art. 4", "Art. 13"],
+            "disclaimer": "Informational only: records intended to support documentation for these articles. Not a legal certification or legal advice. compliant_articles is a deprecated alias of supports_articles.",
             "description": "PII detectada y redactada server-side antes de exponer el contenido a un LLM downstream; entidades y hash de la operacion quedan en el audit trail.",
             "audit_id": audit_id,
         },
@@ -2699,7 +2704,7 @@ async def sanitize(
         data["proof_of_sanitization"] = {
             "solana_tx": solana_anchor,
             "verify_url": f"https://solscan.io/tx/{solana_anchor}",
-            "description": "Immutable proof of sanitization anchored on Solana mainnet"
+            "description": "Memo receipt anchored on Solana mainnet (hash of wallet, timestamp, score, category and text length; it does not contain the text)"
         }
     if budget_info.get("budget_active"):
         data["budget"] = {
@@ -2838,7 +2843,9 @@ async def sanitize_quick(
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "sanitization_hash": sanitization_hash,
         "eu_ai_act": {
+            "supports_articles": ["Art. 4", "Art. 13"],
             "compliant_articles": ["Art. 4", "Art. 13"],
+            "disclaimer": "Informational only: records intended to support documentation for these articles. Not a legal certification or legal advice. compliant_articles is a deprecated alias of supports_articles.",
             "description": "PII detectada y redactada server-side antes de exponer el contenido a un LLM downstream; entidades y hash de la operacion quedan en el audit trail.",
             "audit_id": audit_id,
         },
@@ -3160,7 +3167,7 @@ async def openapi_json():
         "info": {
             "title": "TrustBoost PII Sanitizer",
             "version": "2.6.0",
-            "description": "Privacy firewall for autonomous AI agent pipelines. Sanitizes PII before text reaches LLMs. Every paid sanitization anchored on Solana.",
+            "description": "Privacy firewall for autonomous AI agent pipelines. Sanitizes PII before text reaches LLMs. Paid sanitizations are anchored on Solana (best-effort).",
             "contact": {"email": "teodorofodocrispin@gmail.com"},
             "license": {"name": "MIT", "url": "https://github.com/teodorofodocrispin-cmyk/TrustBoost-PII-Sanitizer/blob/main/LICENSE"}
         },
@@ -3295,7 +3302,7 @@ async def anp_agent_description():
         "id": "did:web:api.trustboost.dev",
         "name": "TrustBoost PII Sanitizer",
         "tagline": "Privacy firewall for autonomous AI agent pipelines",
-        "description": "TrustBoost sanitizes PII from text before it reaches LLMs. Detects and redacts emails, phone numbers, national IDs, API keys, private keys, financial data, and country-specific identifiers across 8 languages. Every paid sanitization is anchored on Solana — verifiable by any agent independently, forever. The only PII sanitizer with on-chain proof of sanitization.",
+        "description": "TrustBoost sanitizes PII from text before it reaches LLMs. Detects and redacts emails, phone numbers, national IDs, API keys, private keys, financial data, and country-specific identifiers across 8 languages. Paid sanitizations are anchored on Solana as a Memo receipt (best-effort), publicly checkable by any agent.",
         "version": "2.6.0",
         "url": "https://api.trustboost.dev",
         "published": "2026-05-27T00:00:00Z",
@@ -3336,7 +3343,7 @@ async def anp_agent_description():
                 {"id": "pii_detection", "name": "PII Detection", "description": "Detects PII across 8 languages and 20+ countries", "input": "text/plain", "output": "application/json"},
                 {"id": "pii_redaction", "name": "PII Redaction", "description": "Redacts PII with [REDACTED] — server-side enforcement, fail-closed", "input": "text/plain", "output": "application/json"},
                 {"id": "context_aware_sanitization", "name": "Context-Aware Sanitization", "description": "5 modes: general, legal, financial, medical, code", "input": "text/plain", "output": "application/json"},
-                {"id": "proof_of_sanitization", "name": "Proof of Sanitization on Solana", "description": "Every paid sanitization anchored on Solana via Helius — immutable, publicly verifiable", "verification_endpoint": "https://api.trustboost.dev/verify/{anchor_tx}"},
+                {"id": "proof_of_sanitization", "name": "Proof of Sanitization on Solana", "description": "Paid sanitizations are anchored on Solana via Helius as a Memo receipt (best-effort); anyone can check the transaction", "verification_endpoint": "https://api.trustboost.dev/verify/{anchor_tx}"},
                 {"id": "m2m_trust_score", "name": "TrustBoost Score", "description": "M2M trust tiers: NEW → ACTIVE → VERIFIED → TRUSTED", "endpoint": "https://api.trustboost.dev/score/{wallet_address}"},
                 {"id": "privacy_budget", "name": "Privacy Budget per Agent", "description": "Configurable daily sanitization limits per operator", "endpoint": "https://api.trustboost.dev/budget/{operator_id}"}
             ],
@@ -3391,7 +3398,8 @@ async def anp_agent_description():
         },
         "compliance": {
             "regulations": ["GDPR", "LGPD", "APPI", "CCPA", "EU-AI-Act-2026"],
-            "enforcement_date": "2026-08-02",
+            "regulations_note": "Frameworks this service is designed to help with. Not a certification, audit or legal advice.",
+            "enforcement_note": "EU AI Act application dates differ by obligation and were postponed for high-risk systems; check the official timeline.",
             "data_handling": {
                 "raw_input_stored": False,
                 "sanitized_output_stored": True,
@@ -3405,7 +3413,7 @@ async def anp_agent_description():
         },
         "performance": {
             "latency_p50_ms": 2900,
-            "uptime_percent": 99.9,
+            "uptime_note": "Uptime is not measured or guaranteed yet.",
             "benchmarks": {
                 "measured_on": "2026-11-30",
                 "sample": "100 synthetic texts: 90 with planted PII, 10 clean controls (es, pt, ja)",
@@ -3453,7 +3461,7 @@ async def homepage():
 <title>TrustBoost PII Sanitizer — Privacy Firewall for AI Agent Pipelines</title>
 <meta name="description" content="TrustBoost sanitizes PII from text before it reaches LLMs. Blockchain-verified, x402 native, 8 languages, built to support EU AI Act compliance.">
 <meta property="og:title" content="TrustBoost PII Sanitizer">
-<meta property="og:description" content="Privacy firewall for autonomous AI agent pipelines. Every paid sanitization anchored on Solana.">
+<meta property="og:description" content="Privacy firewall for autonomous AI agent pipelines. Paid sanitizations are anchored on Solana (best-effort).">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://api.trustboost.dev">
 <link rel="canonical" href="https://api.trustboost.dev">
@@ -3478,7 +3486,7 @@ async def homepage():
 <body>
 <h1>TrustBoost PII Sanitizer v2.6.0</h1>
 <h2>Privacy Firewall for Autonomous AI Agent Pipelines</h2>
-<p>TrustBoost sanitizes PII from text before it reaches LLMs. Every paid sanitization is anchored on Solana — verifiable by anyone, forever.</p>
+<p>TrustBoost sanitizes PII from text before it reaches LLMs. Paid sanitizations are anchored on Solana as a Memo receipt (best-effort), publicly checkable.</p>
 <h2>Quick Start</h2>
 <p>Try instantly — no wallet required:</p>
 <pre>curl -X POST https://api.trustboost.dev/sanitize/preview -H "Content-Type: application/json" -d '{"text": "My name is John Doe, email john@gmail.com, SSN 123-45-6789"}'</pre>
@@ -3490,7 +3498,7 @@ async def homepage():
 <li>x402 compatible — autonomous payment flow</li>
 <li>MCP native: JSON-RPC 2.0</li>
 <li>F1=1.000 across all 8 languages</li>
-<li>Built to support EU AI Act compliance — enforcement August 2, 2026</li>
+<li>Built to support EU AI Act documentation (not a certification)</li>
 </ul>
 <h2>Pricing</h2>
 <ul>
@@ -3597,7 +3605,7 @@ async def pricing_md():
 - **Cost:** 149 USDC on Solana mainnet
 - **Quota:** 10,000 sanitizations
 - **Price per call:** $0.0149 USDC
-- **Proof:** Every sanitization anchored on Solana via Helius
+- **Proof:** Paid sanitizations anchored on Solana via Helius (best-effort)
 - **Payment address:** giu4VciTkfWJNG1oeP6SzHEJwmabikJSMB91GaFNWE4
 - **Network:** Solana mainnet
 
@@ -3610,8 +3618,8 @@ async def pricing_md():
 
 ## Compliance
 
-Every paid sanitization includes:
-- Proof of Sanitization anchored on Solana (verifiable at /verify/{anchor_tx})
+Paid sanitizations include:
+- A Proof of Sanitization anchored on Solana when anchoring succeeds (best-effort; check at /verify/{anchor_tx})
 - Audit trail in Supabase (sanitized output only; no automatic deletion yet)
 - Records intended to support EU AI Act Articles 12, 13, 26 documentation (not legal advice)
 
@@ -3628,7 +3636,7 @@ async def llms_full_txt():
     return PlainTextResponse("""# TrustBoost PII Sanitizer v2.6.0
 
 > Privacy firewall for autonomous AI agent pipelines.
-> Every paid sanitization anchored on Solana. Verifiable forever.
+> Paid sanitizations are anchored on Solana as a Memo receipt (best-effort).
 
 ## What TrustBoost does
 
@@ -3709,7 +3717,7 @@ Never pass unsanitized text as a fallback.
 - Cost: 149 USDC on Solana mainnet
 - Quota: 10,000 sanitizations
 - Payment address: giu4VciTkfWJNG1oeP6SzHEJwmabikJSMB91GaFNWE4
-- Every sanitization anchored on Solana — verifiable at /verify/{anchor_tx}
+- Paid sanitizations anchored on Solana as a best-effort Memo receipt — check at /verify/{anchor_tx}
 
 ## Autonomous payment flow (x402)
 
@@ -3740,7 +3748,7 @@ Measured 2026-11-30 on a small SYNTHETIC sample (not production traffic):
 ## Compliance
 
 - GDPR Article 25 (Privacy by Design)
-- EU AI Act Articles 12, 13, 26 — enforcement August 2, 2026
+- EU AI Act Articles 12, 13, 26 — documentation support (not a certification; check official application dates)
 - LGPD Article 46
 - APPI
 - CCPA
@@ -3778,7 +3786,7 @@ Privacy firewall for autonomous AI agent pipelines.
 
 Sanitizes PII from text before it reaches LLMs. Returns sanitized_content,
 safety_score (0.0-1.0), risk_category (CRITICAL/PRIVATE/SENSITIVE/CLEAN),
-and entities[]. Every paid sanitization anchored on Solana via Helius.
+and entities[]. Paid sanitizations are anchored on Solana via Helius (best-effort).
 
 ## Quick start
 
@@ -4074,7 +4082,7 @@ async def pricing():
         "context_modes": ["general", "legal", "financial", "medical", "code"],
         "languages": ["EN", "ES-LATAM", "PT-BR", "PT-PT", "DE", "JA", "FR", "IT", "KO"],
         "compliance": ["GDPR", "LGPD", "APPI", "CCPA", "EU-AI-Act-2026 (Art.12/13/26)"],
-        "market_context": "PII sanitization is becoming mandatory infrastructure for agentic pipelines: EU AI Act Art.12/13 (enforcement Aug 2, 2026) requires demonstrable data handling. TrustBoost is the only PII sanitizer with on-chain proof of sanitization — verifiable by any agent independently at /verify/{anchor_tx}.",
+        "market_context": "Agentic pipelines increasingly need documented data handling (for example the logging and transparency provisions of the EU AI Act, Art.12/13). TrustBoost offers optional Solana-anchored receipts for paid calls (best-effort), checkable at /verify/{anchor_tx}.",
         "cross_sell": {
             "intelica": "https://api.intelica.dev — competitive intelligence before strategic decisions",
             "veradata": "https://api.veradata.dev — verify LATAM counterparties before onboarding",
