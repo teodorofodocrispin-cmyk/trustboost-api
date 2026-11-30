@@ -40,9 +40,9 @@ def _hash_ip(ip: str) -> str:
     return hashlib.sha256((salt + ip).encode()).hexdigest()[:16]
 
 
-def build_record(request: Request, status: int) -> dict:
+def build_record(request: Request, status: int, duration_ms: int | None = None) -> dict:
     h = request.headers
-    return {
+    rec = {
         "method": request.method,
         "route": request.url.path[:200],
         "status": status,
@@ -51,6 +51,9 @@ def build_record(request: Request, status: int) -> dict:
         "referer": (h.get("referer") or "")[:200],
         "has_payment": any(k in h for k in _PAYMENT_HEADERS),
     }
+    if duration_ms is not None:  # columna nullable duration_ms (migracion 2026-11-30_request_meta_duration)
+        rec["duration_ms"] = duration_ms
+    return rec
 
 
 def _allow() -> bool:
@@ -78,7 +81,9 @@ async def _insert(record: dict) -> None:
 def install(app) -> None:
     @app.middleware("http")
     async def request_meta_middleware(request: Request, call_next):
+        _t0 = time.perf_counter()
         response = await call_next(request)
+        _ms = int((time.perf_counter() - _t0) * 1000)
         try:
             if (
                 request.url.path not in _SKIP_PATHS
@@ -86,7 +91,7 @@ def install(app) -> None:
                 and os.getenv("REQUEST_META_ENABLED", "true").lower() != "false"
                 and _allow()
             ):
-                task = asyncio.create_task(_insert(build_record(request, response.status_code)))
+                task = asyncio.create_task(_insert(build_record(request, response.status_code, _ms)))
                 _tasks.add(task)
                 task.add_done_callback(_tasks.discard)
         except Exception:
