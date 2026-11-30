@@ -75,8 +75,11 @@ def _load():
         return None
 
 
-def scan_spans(text: str) -> list[tuple[str, str, int, int]]:
-    """Devuelve [(tipo, valor, inicio, fin)] de identificadores con digito verificador valido."""
+def scan_spans(text: str, require_context: bool = True) -> list[tuple[str, str, int, int]]:
+    """Devuelve [(tipo, valor, inicio, fin)] de identificadores con digito verificador valido.
+
+    require_context=False (lo usa el modo local, que no tiene un LLM de respaldo) omite la palabra de contexto
+    para los tipos de numeros puros; quien lo llame debe aplicar sus propios filtros."""
     pats = _load()
     if not pats:
         return []
@@ -88,7 +91,7 @@ def scan_spans(text: str) -> list[tuple[str, str, int, int]]:
                     continue
             except Exception:
                 continue
-            if ent in CONTEXT_REQUIRED and not CONTEXT.search(text[max(0, m.start() - 40): m.start()]):
+            if require_context and ent in CONTEXT_REQUIRED and not CONTEXT.search(text[max(0, m.start() - 40): m.start()]):
                 continue
             found.append((ent, m.group(), m.start(), m.end()))
     return found
