@@ -75,8 +75,8 @@ def _load():
         return None
 
 
-def scan(text: str) -> list[tuple[str, str]]:
-    """Devuelve [(tipo, valor)] de identificadores con digito verificador valido."""
+def scan_spans(text: str) -> list[tuple[str, str, int, int]]:
+    """Devuelve [(tipo, valor, inicio, fin)] de identificadores con digito verificador valido."""
     pats = _load()
     if not pats:
         return []
@@ -90,8 +90,13 @@ def scan(text: str) -> list[tuple[str, str]]:
                 continue
             if ent in CONTEXT_REQUIRED and not CONTEXT.search(text[max(0, m.start() - 40): m.start()]):
                 continue
-            found.append((ent, m.group()))
+            found.append((ent, m.group(), m.start(), m.end()))
     return found
+
+
+def scan(text: str) -> list[tuple[str, str]]:
+    """Devuelve [(tipo, valor)] de identificadores con digito verificador valido."""
+    return [(ent, val) for ent, val, _s, _e in scan_spans(text)]
 
 
 def _norm(s: str) -> str:

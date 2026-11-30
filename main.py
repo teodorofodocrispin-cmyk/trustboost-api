@@ -140,6 +140,7 @@ request_meta.install(app)
 
 # Capa 1 en sombra (aditivo, APAGADA por defecto: SHADOW_L1_ENABLED=true para encender). Se usa en /sanitize.
 import shadow_layer1
+import layer1_premask  # pre-enmascarado antes de OpenAI: APAGADO por defecto (PREMASK_L1_MODE=off|header|all)
 
 @app.get("/llms.txt")
 async def llms_txt():
@@ -2564,7 +2565,10 @@ async def sanitize(
         )
 
     # ── Sanitización — Fase 1: pasar context ───────────────
-    result = await gpt_sanitize(req.text, context)  # ← context aquí
+    # Pre-enmascarado de documentos (aditivo, APAGADO por defecto; ver layer1_premask.py): si esta activo,
+    # el modelo recibe una copia donde tarjetas/documentos ya son [REDACTED]. Sin cambios si esta apagado.
+    _model_text, _l1_entities = layer1_premask.prepare(req.text, request.headers)
+    result = await gpt_sanitize(_model_text, context)  # ← context aquí
     if result.get("status") == "empty_input":
         return JSONResponse(status_code=200, content={"status": "empty_input"})
 
@@ -2589,7 +2593,9 @@ async def sanitize(
 
     # Capa 1 en sombra (aditivo, apagada por defecto; ver shadow_layer1.py). Solo compara y guarda
     # conteos; no cambia nada de lo que sigue. Cualquier error se traga dentro de observe().
-    shadow_layer1.observe(req.text, entities_list, context)
+    # Con pre-enmascarado activo el motor no vio esos documentos, asi que no tiene sentido compararlos.
+    if not _l1_entities:
+        shadow_layer1.observe(req.text, entities_list, context)
 
     # Detect failsafe path — the parser sets a single sanitizer_failsafe
     # entity covering the whole input. Don't run the enforcer in that case;
@@ -2598,6 +2604,8 @@ async def sanitize(
         len(entities_list) == 1
         and entities_list[0].get("type") == "sanitizer_failsafe"
     )
+    if _l1_entities and not is_failsafe:
+        entities_list = layer1_premask.merge(_l1_entities, entities_list)
 
     if is_failsafe:
         sanitized = model_cleaned or "[REDACTED]"
