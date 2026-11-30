@@ -141,6 +141,7 @@ request_meta.install(app)
 # Capa 1 en sombra (aditivo, APAGADA por defecto: SHADOW_L1_ENABLED=true para encender). Se usa en /sanitize.
 import shadow_layer1
 import layer1_premask  # pre-enmascarado antes de OpenAI: APAGADO por defecto (PREMASK_L1_MODE=off|header|all)
+import local_engine  # modo local sin LLM: solo si la peticion trae X-TB-Mode: local
 
 @app.get("/llms.txt")
 async def llms_txt():
@@ -2567,8 +2568,14 @@ async def sanitize(
     # ── Sanitización — Fase 1: pasar context ───────────────
     # Pre-enmascarado de documentos (aditivo, APAGADO por defecto; ver layer1_premask.py): si esta activo,
     # el modelo recibe una copia donde tarjetas/documentos ya son [REDACTED]. Sin cambios si esta apagado.
-    _model_text, _l1_entities = layer1_premask.prepare(req.text, request.headers)
-    result = await gpt_sanitize(_model_text, context)  # ← context aquí
+    # Modo local (aditivo, opt-in con la cabecera X-TB-Mode: local): sin LLM, el texto no sale del servidor.
+    _local = local_engine.requested(request)
+    if _local:
+        _model_text, _l1_entities = req.text, []
+        result = local_engine.sanitize(req.text)
+    else:
+        _model_text, _l1_entities = layer1_premask.prepare(req.text, request.headers)
+        result = await gpt_sanitize(_model_text, context)  # ← context aquí
     if result.get("status") == "empty_input":
         return JSONResponse(status_code=200, content={"status": "empty_input"})
 
@@ -2594,7 +2601,7 @@ async def sanitize(
     # Capa 1 en sombra (aditivo, apagada por defecto; ver shadow_layer1.py). Solo compara y guarda
     # conteos; no cambia nada de lo que sigue. Cualquier error se traga dentro de observe().
     # Con pre-enmascarado activo el motor no vio esos documentos, asi que no tiene sentido compararlos.
-    if not _l1_entities:
+    if not _l1_entities and not _local:
         shadow_layer1.observe(req.text, entities_list, context)
 
     # Detect failsafe path — the parser sets a single sanitizer_failsafe
@@ -2617,6 +2624,9 @@ async def sanitize(
             model_cleaned_text=model_cleaned,
             entities=entities_list,
         )
+
+    if _local:
+        redaction_source = "local"
 
     # Server-side score — deterministic, computed from entity list.
     score, category = compute_score(entities_list)
@@ -2696,6 +2706,8 @@ async def sanitize(
             "used_today": budget_info.get("used_today"),
             "remaining_today": budget_info.get("remaining_today"),
         }
+    if _local:
+        data["engine"] = local_engine.info()
     if unmatched_entities:
         data["unmatched_entities"] = unmatched_entities
     return JSONResponse(
