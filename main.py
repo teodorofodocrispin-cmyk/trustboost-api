@@ -133,6 +133,11 @@ app.include_router(demo_router)
 from mcp_router import router as mcp_router
 app.include_router(mcp_router)
 
+# Registro de metadatos de peticiones (aditivo, ver request_meta.py). Va al final para
+# quedar como middleware más externo y ver también los 402 de discovery.
+import request_meta
+request_meta.install(app)
+
 @app.get("/llms.txt")
 async def llms_txt():
     """Standard llms.txt for LLM and agent discovery."""
