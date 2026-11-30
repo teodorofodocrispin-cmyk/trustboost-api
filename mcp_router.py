@@ -79,7 +79,7 @@ async def _execute_sanitize(tool_input: dict):
                           register_tx_hash, increment_paid)
         if await check_replay(tx_raw):
             if await get_paid_count(tx_raw) >= PAID_QUOTA:
-                raise Exception("QUOTA_EXHAUSTED")
+                raise Exception("QUOTA_EXHAUSTED: paid quota")
         else:
             is_base = tx_raw.lower().startswith("0x") and len(tx_raw) == 66 and all(
                 c in "0123456789abcdef" for c in tx_raw[2:].lower())
@@ -103,6 +103,36 @@ async def _execute_sanitize(tool_input: dict):
         "entities": entities,
         "redaction_source": source
     }
+
+
+_SOLANA_ADDRESS = "giu4VciTkfWJNG1oeP6SzHEJwmabikJSMB91GaFNWE4"
+
+
+def _solana_address() -> str:
+    """Misma direccion que anuncia /sanitize (variable PAYMENT_WALLET); si no existe, la constante historica."""
+    try:
+        from main import PAYMENT_WALLET
+        return PAYMENT_WALLET or _SOLANA_ADDRESS
+    except Exception:
+        return _SOLANA_ADDRESS
+
+
+def _payment_error(exc: Exception):
+    """Mensaje y datos de pago segun la causa real. Devuelve (mensaje, data) o None si no es un error de cuota/pago."""
+    text = str(exc)
+    if "QUOTA_EXHAUSTED" not in text:
+        return None
+    data = {"payment_address": _solana_address()}
+    if "payment not verified" in text:
+        try:
+            from main import WALLET_BASE
+            data["payment_address_base"] = WALLET_BASE
+        except Exception:
+            pass
+        return "Payment not verified. Send 149 USDC (Solana or Base) and retry with the transaction hash.", data
+    if "paid quota" in text:
+        return "Paid quota exhausted. Send a new 149 USDC payment and retry with the new transaction hash.", data
+    return "TRIAL quota exhausted. Send 149 USDC on Solana.", data
 
 
 @router.post("/mcp")
@@ -168,15 +198,12 @@ async def mcp_execute(request: Request):
                     }
                 })
             except Exception as e:
-                if "QUOTA_EXHAUSTED" in str(e):
+                _pe = _payment_error(e)
+                if _pe:
                     return JSONResponse(content={
                         "jsonrpc": "2.0",
                         "id": request_id,
-                        "error": {
-                            "code": -32000,
-                            "message": "TRIAL quota exhausted. Send 149 USDC on Solana.",
-                            "data": {"payment_address": "giu4VciTkfWJNG1oeP6SzHEJwmabikJSMB91GaFNWE4"}
-                        }
+                        "error": {"code": -32000, "message": _pe[0], "data": _pe[1]}
                     })
                 return JSONResponse(content={
                     "jsonrpc": "2.0",
@@ -209,9 +236,7 @@ async def mcp_execute(request: Request):
             result = await _execute_sanitize(tool_input)
             return JSONResponse(content=result)
         except Exception as e:
-            if "QUOTA_EXHAUSTED" in str(e):
-                return JSONResponse(status_code=402, content={
-                    "error": "TRIAL quota exhausted.",
-                    "payment_address": "giu4VciTkfWJNG1oeP6SzHEJwmabikJSMB91GaFNWE4"
-                })
+            _pe = _payment_error(e)
+            if _pe:
+                return JSONResponse(status_code=402, content={"error": _pe[0], **_pe[1]})
             return JSONResponse(status_code=503, content={"error": "Service temporarily unavailable."})
