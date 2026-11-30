@@ -175,3 +175,31 @@ def test_names_layer_with_real_model_if_installed(monkeypatch):
     monkeypatch.setattr(local_engine, "_ner_state", {"nlp": None, "tried": False})
     out, types = _out("Hola, soy Valentina Rojas Quintero y escribo por mi pedido.")
     assert "Valentina" not in out and "person_name" in types
+
+
+# ── filtro de falsos positivos de nombres (saludos, tratamientos, minusculas) ──
+@pytest.mark.parametrize("text,start,end,expected", [
+    ("Hola, soy Camilo", 0, 4, None),                                   # "Hola" solo
+    ("Hola Valentina Rojas", 0, 20, "Valentina Rojas"),                  # recorta el saludo inicial
+    ("Estimada Juliana Mendoza", 0, 24, "Juliana Mendoza"),
+    ("Sr. Andrés Vargas", 0, 17, "Andrés Vargas"),
+    ("your order", 0, 4, None),                                          # minuscula: no es nombre propio
+    ("Gracias", 0, 7, None),
+    ("Valentina Rojas Quintero", 0, 24, "Valentina Rojas Quintero"),     # nombre normal intacto
+    ("Al", 0, 2, None),                                                  # demasiado corto
+])
+def test_clean_person(text, start, end, expected):
+    span = local_engine._clean_person(text, start, end)
+    assert (text[span[0]:span[1]] if span else None) == expected
+
+
+def test_greeting_not_redacted_when_ner_flags_it(monkeypatch):
+    class Ent:
+        def __init__(self, t, s, e): self.text, self.start_char, self.end_char, self.label_ = t, s, e, "PER"
+
+    class Doc:
+        ents = [Ent("Hola", 0, 4), Ent("Valentina Rojas", 10, 25)]
+
+    monkeypatch.setattr(local_engine, "_ner", lambda: (lambda t: Doc()))
+    out, types = _out("Hola, soy Valentina Rojas y escribo.")
+    assert out.startswith("Hola,") and "Valentina" not in out and "person_name" in types

@@ -63,6 +63,37 @@ _SECRETS = [
 
 _ner_state = {"nlp": None, "tried": False}
 
+# Palabras que el modelo pequeno suele marcar como nombre por ir con mayuscula al inicio de la frase
+# (saludos, cierres, tratamientos, palabras comunes). Se descartan, o se recortan del inicio de un nombre largo.
+_NAME_STOP = {
+    "hola", "buenas", "buenos", "buen", "buenas", "gracias", "saludos", "estimado", "estimada", "estimados",
+    "senor", "señor", "senora", "señora", "sr", "sra", "srta", "don", "dona", "doña", "dr", "dra", "lic", "ing",
+    "atentamente", "cordialmente", "cordial", "favor", "por", "para", "con", "sin", "ayer", "hoy", "manana",
+    "mañana", "cliente", "usuario", "usuaria", "contacto", "titular", "nombre", "pedido", "factura", "ticket",
+    "hello", "hi", "hey", "dear", "thanks", "regards", "mr", "mrs", "ms", "olá", "ola", "obrigado", "obrigada",
+    "bom", "boa", "dia", "tarde", "noche", "noches", "dias", "días", "tardes",
+}
+
+
+def _clean_person(text: str, start: int, end: int):
+    """Recorta saludos/tratamientos del inicio de un nombre y descarta lo que quede sin nombre.
+    Devuelve (inicio, fin) o None."""
+    raw = text[start:end]
+    # quita palabras de la lista al comienzo (ej. "Hola Valentina Rojas" -> "Valentina Rojas")
+    while True:
+        m = re.match(r"\s*([^\s,.;:!?¡¿]+)[\s,.;:!?¡¿]*", raw)
+        if not m or m.group(1).lower().strip(".") not in _NAME_STOP:
+            break
+        start += m.end()
+        raw = text[start:end]
+    raw = raw.strip()
+    if len(raw) < 3 or raw.lower().strip(".") in _NAME_STOP:
+        return None
+    if raw[0].isalpha() and raw[0].islower():
+        return None  # un nombre propio empieza con mayuscula; el modelo marca "your", "de", etc. por error
+    lead = len(text[start:end]) - len(text[start:end].lstrip())
+    return start + lead, start + lead + len(raw)
+
 
 def requested(request) -> bool:
     """True si la peticion pide el modo local (cabecera o parametro). Nunca lanza."""
@@ -167,8 +198,10 @@ def _spans(text: str) -> list:
     if nlp is not None:
         try:
             for ent in nlp(text[:20000]).ents:
-                if ent.label_ == "PER" and len(ent.text.strip()) >= 3:
-                    out.append((ent.start_char, ent.end_char, "person_name", "PRIVATE"))
+                if ent.label_ == "PER":
+                    span = _clean_person(text, ent.start_char, ent.end_char)
+                    if span:
+                        out.append((span[0], span[1], "person_name", "PRIVATE"))
         except Exception:
             pass
     return out
