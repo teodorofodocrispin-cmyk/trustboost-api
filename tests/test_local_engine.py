@@ -163,3 +163,15 @@ def test_local_mode_still_enforces_trial_quota(stubs, monkeypatch):
     monkeypatch.setattr(main, "get_trial_count", full)
     r = _post(headers={"X-TB-Mode": "local"})
     assert r.status_code == 402 and stubs["gpt"] == 0
+
+
+def test_names_layer_with_real_model_if_installed(monkeypatch):
+    spacy = pytest.importorskip("spacy")
+    try:
+        spacy.load("es_core_news_sm")
+    except Exception:
+        pytest.skip("modelo es_core_news_sm no instalado")
+    monkeypatch.undo()  # quita el stub de _ner del fixture autouse
+    monkeypatch.setattr(local_engine, "_ner_state", {"nlp": None, "tried": False})
+    out, types = _out("Hola, soy Valentina Rojas Quintero y escribo por mi pedido.")
+    assert "Valentina" not in out and "person_name" in types
