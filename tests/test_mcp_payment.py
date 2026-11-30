@@ -99,7 +99,7 @@ def test_trial_exhausted_keeps_original_message(monkeypatch, state):
     r = _call("TRIAL")
     assert r["error"]["code"] == -32000
     assert r["error"]["message"] == "TRIAL quota exhausted. Send 149 USDC on Solana."
-    assert r["error"]["data"] == {"payment_address": "giu4VciTkfWJNG1oeP6SzHEJwmabikJSMB91GaFNWE4"}
+    assert r["error"]["data"] == {"payment_address": main.PAYMENT_WALLET}
 
 
 def test_legacy_format_returns_402_with_clear_message(state):
@@ -108,3 +108,9 @@ def test_legacy_format_returns_402_with_clear_message(state):
     assert r.status_code == 402
     assert "Payment not verified" in r.json()["error"]
     assert "payment_address" in r.json()
+
+
+def test_payment_address_falls_back_to_historic_constant_when_env_missing(monkeypatch):
+    import mcp_router
+    monkeypatch.setattr(main, "PAYMENT_WALLET", None)
+    assert mcp_router._solana_address() == mcp_router._SOLANA_ADDRESS

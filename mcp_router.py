@@ -108,12 +108,21 @@ async def _execute_sanitize(tool_input: dict):
 _SOLANA_ADDRESS = "giu4VciTkfWJNG1oeP6SzHEJwmabikJSMB91GaFNWE4"
 
 
+def _solana_address() -> str:
+    """Misma direccion que anuncia /sanitize (variable PAYMENT_WALLET); si no existe, la constante historica."""
+    try:
+        from main import PAYMENT_WALLET
+        return PAYMENT_WALLET or _SOLANA_ADDRESS
+    except Exception:
+        return _SOLANA_ADDRESS
+
+
 def _payment_error(exc: Exception):
     """Mensaje y datos de pago segun la causa real. Devuelve (mensaje, data) o None si no es un error de cuota/pago."""
     text = str(exc)
     if "QUOTA_EXHAUSTED" not in text:
         return None
-    data = {"payment_address": _SOLANA_ADDRESS}
+    data = {"payment_address": _solana_address()}
     if "payment not verified" in text:
         try:
             from main import WALLET_BASE
