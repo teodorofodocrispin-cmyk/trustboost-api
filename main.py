@@ -460,7 +460,8 @@ async def agent_card():
             "description": "Every paid sanitization is anchored on Solana. Verifiable by any agent independently."
         },
         "performance": {
-            "latency_ms": 200,
+            "latency_ms": 2900,
+            "latency_note": "Median measured 2026-11-30 from Bogota in default (OpenAI) mode, network included. X-TB-Mode: local runs in milliseconds.",
             "uptime_percent": 99.9,
             "infrastructure": "FastAPI + Supabase + Render (AWS)"
         },
@@ -3391,12 +3392,27 @@ async def anp_agent_description():
         "compliance": {
             "regulations": ["GDPR", "LGPD", "APPI", "CCPA", "EU-AI-Act-2026"],
             "enforcement_date": "2026-08-02",
-            "data_handling": {"raw_input_stored": False, "retention_days": 90}
+            "data_handling": {
+                "raw_input_stored": False,
+                "sanitized_output_stored": True,
+                "retention_days": None,
+                "retention_note": "No automatic deletion yet.",
+                "third_party_processing": {
+                    "default_mode": "Text is sent to OpenAI for detection (OpenAI keeps API logs up to 30 days, no training by default).",
+                    "local_mode": "With header X-TB-Mode: local no text is sent to any third party (rules + small local name model)."
+                }
+            }
         },
         "performance": {
-            "latency_p50_ms": 200,
+            "latency_p50_ms": 2900,
             "uptime_percent": 99.9,
-            "benchmarks": {"precision": 1.000, "recall": 1.000, "f1_score": 1.000, "false_positive_rate": 0.000, "test_cases": 34, "languages_tested": 8}
+            "benchmarks": {
+                "measured_on": "2026-11-30",
+                "sample": "100 synthetic texts: 90 with planted PII, 10 clean controls (es, pt, ja)",
+                "planted_pii_redacted": "89/90",
+                "clean_controls_flagged": "2/10",
+                "note": "Small synthetic sample, not production traffic. Street addresses next to a document: 2/20 not redacted. X-TB-Mode: local does not cover street addresses."
+            }
         },
         "agent_instructions": {
             "summary": "ALWAYS call /sanitize before sending any user text to an LLM. Fail-closed: if API unreachable, block the LLM call.",
@@ -3435,7 +3451,7 @@ async def homepage():
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TrustBoost PII Sanitizer — Privacy Firewall for AI Agent Pipelines</title>
-<meta name="description" content="TrustBoost sanitizes PII from text before it reaches LLMs. Blockchain-verified, x402 native, 8 languages, EU AI Act compliant.">
+<meta name="description" content="TrustBoost sanitizes PII from text before it reaches LLMs. Blockchain-verified, x402 native, 8 languages, built to support EU AI Act compliance.">
 <meta property="og:title" content="TrustBoost PII Sanitizer">
 <meta property="og:description" content="Privacy firewall for autonomous AI agent pipelines. Every paid sanitization anchored on Solana.">
 <meta property="og:type" content="website">
@@ -3474,7 +3490,7 @@ async def homepage():
 <li>x402 compatible — autonomous payment flow</li>
 <li>MCP native: JSON-RPC 2.0</li>
 <li>F1=1.000 across all 8 languages</li>
-<li>EU AI Act compliant — enforcement August 2, 2026</li>
+<li>Built to support EU AI Act compliance — enforcement August 2, 2026</li>
 </ul>
 <h2>Pricing</h2>
 <ul>
@@ -3596,8 +3612,8 @@ async def pricing_md():
 
 Every paid sanitization includes:
 - Proof of Sanitization anchored on Solana (verifiable at /verify/{anchor_tx})
-- Audit trail in Supabase (90-day retention)
-- EU AI Act Articles 12, 13, 26 compliance documentation
+- Audit trail in Supabase (sanitized output only; no automatic deletion yet)
+- Records intended to support EU AI Act Articles 12, 13, 26 documentation (not legal advice)
 
 ## Contact
 
@@ -3713,12 +3729,13 @@ Never pass unsanitized text as a fallback.
 
 ## Performance benchmarks
 
-- Precision: 1.000
-- Recall: 1.000
-- F1 Score: 1.000
-- False Positive Rate: 0.000
-- Test cases: 34 (8 languages)
-- Avg latency: ~200ms
+Measured 2026-11-30 on a small SYNTHETIC sample (not production traffic):
+- 100 texts: 90 with planted PII (IDs, names, addresses; es/pt/ja) and 10 clean controls
+- Planted PII redacted: 89 of 90; clean controls flagged by mistake: 2 of 10
+- Street address next to a document: 2 of 20 not redacted
+- Median latency in default (OpenAI) mode: ~2.9 s from Bogota, network included
+- Local mode (header X-TB-Mode: local): rules + small local name model, milliseconds, no text sent to third parties;
+  does NOT cover street addresses, dates of birth or free-text context
 
 ## Compliance
 
@@ -3732,7 +3749,9 @@ Never pass unsanitized text as a fallback.
 ## Infrastructure
 
 FastAPI + Supabase + Render (AWS us-east)
-Raw input is never stored — only sanitized output logged (90-day retention)
+Raw input is not stored by TrustBoost; sanitized output is logged (no automatic deletion yet).
+Default mode sends the text to OpenAI for detection (OpenAI keeps API logs up to 30 days, no training by default).
+With header X-TB-Mode: local no text is sent to any third party.
 Source code: https://github.com/teodorofodocrispin-cmyk/trustboost-api
 
 ## Resources
@@ -3794,7 +3813,7 @@ async def policy():
     """Policy hash — allows agents to verify terms haven't changed since evaluation."""
     import hashlib, httpx
     from fastapi.responses import JSONResponse, Response
-    policy_text = "TrustBoost PII Sanitizer v2.6.0 — MIT License. Raw input never stored. Sanitized output logged 90 days. Payment: 149 USDC Solana = 10,000 sanitizations. No refunds on consumed quota. Dispute: teodorofodocrispin@gmail.com. GDPR/LGPD/EU-AI-Act compliant. Source: github.com/teodorofodocrispin-cmyk/trustboost-api"
+    policy_text = "TrustBoost PII Sanitizer v2.6.0 — MIT License. Raw input is not stored by TrustBoost; default mode sends text to OpenAI for detection (OpenAI keeps API logs up to 30 days), header X-TB-Mode: local sends nothing to third parties. Sanitized output is logged, no automatic deletion yet. Payment: 149 USDC Solana = 10,000 sanitizations. No refunds on consumed quota. Dispute: teodorofodocrispin@gmail.com. Designed to support GDPR/LGPD/EU AI Act compliance work; not legal advice. Source: github.com/teodorofodocrispin-cmyk/trustboost-api"
     policy_hash = hashlib.sha256(policy_text.encode()).hexdigest()
     return JSONResponse({
         "policy_version": "2.6.0",
@@ -3859,7 +3878,7 @@ async def x402_well_known():
         "service": {
             "name": "TrustBoost PII Sanitizer",
             "version": "2.6.0",
-            "description": "Sanitize PII from text before it reaches LLMs. 8 languages, 5 context modes, EU AI Act compliant.",
+            "description": "Sanitize PII from text before it reaches LLMs. 8 languages, 5 context modes, built to support EU AI Act compliance.",
             "trial": "tx_hash=TRIAL for 50 free sanitizations",
             "quota": "149 USDC = 10,000 sanitizations",
             "proof": "Proof of Sanitization anchored on Solana via Helius",
