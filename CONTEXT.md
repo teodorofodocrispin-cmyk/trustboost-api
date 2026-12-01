@@ -1254,3 +1254,40 @@ Migraciones: `2026-11-30_request_meta.sql` y `..._request_meta_duration` (aplica
 - El entorno de Claude no alcanza `api.trustboost.dev`; las comprobaciones en vivo las ejecuta Iv con `curl` y pega la salida. Copiar solo el comando, sin las palabras explicativas.
 - Un complemento de privacidad del entorno impide ciertos comandos de shell que lean `main.py` (contiene un dato personal): usar las herramientas Read/Grep/Edit para ese archivo.
 - Verificación recomendada tras cualquier despliegue: `curl -s https://api.trustboost.dev/health` y la comprobación específica del cambio.
+
+---
+
+## Anexo 2026-12-01 — Prueba de dos modelos de detección en la Mac de Iv (gliner2 y opf)
+
+> Convenciones: **Dato** = salida pegada por Iv de su propia ejecución; **Inferencia** = deducido; **Duda** = no se sabe.
+> Todo es **sintético** (textos inventados por el mantenedor con `eval_address_models.py`), no es un benchmark independiente y no mide tráfico real.
+
+### Qué se probó y dónde
+- **Dato**: el 2026-11-30 (≈16:16–16:42 hora de Bogotá) Iv creó `~/Downloads/venv_modelos` (Python 3.14, torch 2.15.0, transformers 5.24.1, `gliner2` 2.2.0) en su Mac (Apple Silicon) y corrió `eval_address_models.py --model gliner2` y `--model opf`.
+- Modelos de Hugging Face: `fastino/gliner2-privacy-filter-PII-multi` (descarga ≈1.23 GB) y `openai/privacy-filter` (descarga ≈2.80 GB).
+- El script mide, por umbral de confianza (0.5 y 0.7), cuántos textos "siguen en salida" (es decir, quedaron sin redactar): aislados (address 18, documento 48, name 20, nombre japonés 4), controles limpios marcados por error (10) y textos mixtos (name 20, address 20, id 30). Los resultados se guardan en `results_gliner2.json` y `results_opf.json` en la Mac de Iv (no están en este repo).
+
+### Resultados (Dato, tal como se pegaron)
+| Métrica | gliner2 | opf |
+|---|---|---|
+| Pico de RAM | **2,592 MB** | **912 MB** |
+| Latencia p50 / p95 | 58 / 70 ms | 392 / 592 ms |
+| Tiempo de carga (incluye descarga) | 1,161 s | 1,817 s |
+| Umbral 0.5 — aislados sin redactar: address / documento / name / japonés | 0/18 · 6/48 · 0/20 · 0/4 | 4/18 · 5/48 · 0/20 · 0/4 |
+| Umbral 0.5 — controles limpios marcados por error | 1/10 | **4/10** |
+| Umbral 0.5 — mixtos sin redactar: name / address / id | 0/20 · 0/20 · 1/30 | 0/20 · 0/20 · 0/30 |
+| Umbral 0.7 — aislados: address / documento / name / japonés | 0/18 · **12/48** · 0/20 · 0/4 | 4/18 · 5/48 · 1/20 · 0/4 |
+| Umbral 0.7 — controles marcados por error | 1/10 | 4/10 |
+| Umbral 0.7 — mixtos: name / address / id | 0/20 · 0/20 · 4/30 | 0/20 · 0/20 · 2/30 |
+
+### Lectura honesta
+- **Dato**: ninguno de los dos cabe en el plan actual de Render (Starter, 512 MB) con el pico de RAM medido en la Mac. **Inferencia**: la RAM en Render (Linux, otra arquitectura) puede diferir, pero la distancia (2,592 MB frente a 512 MB) es demasiado grande para que cambie la conclusión; opf (912 MB) también excede el límite aunque con menos margen. No se midió en Render.
+- **Dato**: ambos detectan nombres y direcciones sintéticas mejor que el modo local actual (nombres: gliner2 y opf 0/20 sin redactar frente a 4/20 del modelo pequeño de spaCy). En documentos con dígito verificador no mejoran: gliner2 deja 6/48 (0.5) y 12/48 (0.7); las reglas del modo local dejan 2/48.
+- **Dato**: opf marca por error 4 de 10 controles limpios (40 %), un nivel de falsos positivos alto para uso en producción; gliner2, 1/10.
+- **Inferencia**: la combinación más prometedora en calidad sería reglas (documentos) + gliner2 (nombres y direcciones), pero requiere un plan con bastante más memoria que los 512 MB actuales (el pico medido de gliner2 fue 2,592 MB, sin contar el resto de la aplicación) y una prueba con textos que el mantenedor no haya escrito. **Duda**: calidad real fuera del conjunto sintético, comportamiento con textos largos y costo de CPU por petición.
+- **Decisión**: no se integró ninguno de los dos y no se desplegó nada. Se mantiene el modelo pequeño de spaCy en modo local, dentro del presupuesto de Iv (sin subir Render a $25). Reconsiderar solo si hay ingresos que justifiquen un plan con más memoria.
+
+### Limpieza en la Mac (2026-12-01)
+- Iv borró `~/.cache/huggingface/hub` (blobs y los dos modelos), liberando ≈3.8 GB (`~/.cache` pasó de 4.0 GB a 201 MB). Los modelos se vuelven a descargar si se repite la prueba.
+- Queda `~/Downloads/venv_modelos` (1.0 GB), a decisión de Iv; se recrea con `python3 -m venv venv_modelos` y `pip install "gliner2[local]"`.
+- Sin tocar: `~/.npm` (3.6 GB, caché de npm; no cambió ayer) y `~/Supabase-Backups` (copias de la base de datos).
