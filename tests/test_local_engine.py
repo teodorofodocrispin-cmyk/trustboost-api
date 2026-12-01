@@ -88,7 +88,20 @@ def test_overlap_keeps_one_redaction_per_value():
 def test_info_is_honest_when_names_layer_missing():
     info = local_engine.info()
     assert info["llm_used"] is False and info["text_sent_to_third_party"] is False
-    assert "street_addresses" in info["does_not_cover"] and "person_names" in info["does_not_cover"]
+    assert "person_names" in info["does_not_cover"]
+    # direcciones: cubiertas solo de forma experimental y parcial, y asi se declara
+    assert "street_addresses_experimental_partial" in info["covers"]
+    assert "addresses_without_street_word_and_house_number" in info["does_not_cover"]
+    assert "street_addresses" not in info["covers"]
+
+
+def test_info_declares_no_address_coverage_when_switched_off(monkeypatch):
+    monkeypatch.setenv("LOCAL_ADDRESS_ENABLED", "false")
+    info = local_engine.info()
+    assert "street_addresses" in info["does_not_cover"]
+    assert "street_addresses_experimental_partial" not in info["covers"]
+    out, types = _out("Vivo en la Calle 98 # 8-99, Bogotá.")
+    assert "address" not in types and "Calle 98" in out
 
 
 def test_info_lists_names_when_layer_available(monkeypatch):
@@ -203,3 +216,55 @@ def test_greeting_not_redacted_when_ner_flags_it(monkeypatch):
     monkeypatch.setattr(local_engine, "_ner", lambda: (lambda t: Doc()))
     out, types = _out("Hola, soy Valentina Rojas y escribo.")
     assert out.startswith("Hola,") and "Valentina" not in out and "person_name" in types
+
+
+# --- Direcciones (experimental, parcial): calle + numero de casa -----------------------------------------
+@pytest.mark.parametrize("text,gone", [
+    ("Mi dirección es Calle Reforma 466, Ciudad de México.", "Reforma 466"),
+    ("Domicilio de facturación: Calle 98 # 8-99, Bogotá.", "98 # 8-99"),
+    ("Vivo en la cra 7 #45-12 apto 301, Bogotá.", "7 #45-12"),
+    ("Mi oficina queda en la Calle 72 con Carrera 10 No. 5-21, piso 4.", "10 No. 5-21"),
+    ("Calle 10 Sur # 43A-30 Apto 502, Medellín", "43A-30"),
+    ("Av. 9 de Julio 1200, CABA, es donde trabaja.", "9 de Julio 1200"),
+    ("Moro na Avenida Paulista, 1578, Bela Vista, São Paulo.", "1578"),
+    ("Rua XV de Novembro, 200, Curitiba.", "XV de Novembro"),
+    ("Entregar na Travessa dos Ourives 88, apto 21, Salvador.", "Ourives 88"),
+    ("Jirón de la Unión 450, Lima, oficina 12.", "Unión 450"),
+    ("Calzada de Tlalpan 3465, Col. Santa Úrsula, Ciudad de México.", "Tlalpan 3465"),
+    ("Enviar a Pasaje San Martín 77, Rosario, antes de las 5.", "San Martín 77"),
+])
+def test_address_street_and_number_are_redacted(text, gone):
+    out, types = _out(text)
+    assert "address" in types and gone not in out and "[REDACTED]" in out
+
+
+@pytest.mark.parametrize("text", [
+    "La Calle 13 dio un concierto increíble anoche.",
+    "Avenida Paulista es famosa por sus museos.",
+    "Según la Ley 1581 de 2012 hay que pedir consentimiento.",
+    "En la carrera 5 de la liga ganó el equipo local.",
+    "Carrera de 10 kilómetros el domingo a las 7.",
+    "Hicimos el Camino Inca 4 días con guía.",
+    "Caminamos por Calle Larga 2 veces por semana.",
+    "Autopista Norte 80 km/h de límite.",
+    "La Avenida Central 12 personas heridas.",
+    "Avenida Bolívar 100% iluminada.",
+    "Entre la calle 3 y la 4 hay un parque bonito.",
+    "Reunión en el piso 12, sala 3, a las 4 pm.",
+])
+def test_address_lookalikes_are_left_alone(text):
+    assert local_engine.sanitize(text)["cleaned_text"] == text
+
+
+def test_address_hard_cases_are_not_promised():
+    # sin palabra de via + numero de casa: NO se detectan (y asi lo declara info()).
+    for t in ["Vivo cerca del Éxito de la 80, casa verde.", "Mi dirección es 742 Evergreen Terrace, Springfield."]:
+        assert local_engine.sanitize(t)["cleaned_text"] == t
+
+
+def test_address_regex_is_fast_on_hostile_input():
+    import time
+    for t in ["Calle " * 20000, "Calle " + "Aa " * 30000, "Av. " + "1 " * 50000]:
+        s = time.perf_counter()
+        local_engine.sanitize(t)
+        assert time.perf_counter() - s < 2.0

@@ -8,9 +8,12 @@ Que cubre (reglas deterministas, sin red, ~milisegundos):
   - correos, telefonos (con +pais o con una palabra de contexto), IBAN, SSN de EE. UU. (con contexto)
   - claves y secretos: llaves API conocidas, JWT, llaves privadas PEM, "password: ..." / "contrasena: ..."
   - nombres de personas, SOLO si hay un modelo spaCy instalado (capa opcional; ver _ner). Sin el, no se detectan nombres.
+  - direcciones (EXPERIMENTAL, parcial): solo si traen palabra de via (calle, carrera, avenida, rua...) + numero de casa.
+    Apagable con LOCAL_ADDRESS_ENABLED=false.
 
-Que NO cubre (medido, ver el PR): direcciones, nombres en escrituras no latinas, y cualquier cosa que no tenga
-forma verificable. No usa el contexto legal/medico. El resultado declara esto en el campo `engine`.
+Que NO cubre (medido, ver el PR): direcciones sin palabra de via o sin numero ("cerca del parque", "742 Evergreen
+Terrace"), nombres en escrituras no latinas, y cualquier cosa que no tenga forma verificable. No usa el contexto
+legal/medico. El resultado declara esto en el campo `engine`.
 
 Si algo falla (falta una libreria, error), esa capa se omite: nunca rompe la peticion.
 """
@@ -60,6 +63,46 @@ _SECRETS = [
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b")),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")),
 ]
+
+# --- Direcciones (EXPERIMENTAL, parcial): calle + numero de casa, formato LATAM/ES/PT --------------------
+# Solo detecta direcciones que traen una palabra de via (calle, carrera, avenida, rua, jiron...) Y un numero
+# de casa/placa. No detecta "cerca del parque", barrios sin calle, ni direcciones al estilo "742 Evergreen Terrace".
+_CAP = r"[A-ZÁÉÍÓÚÑÃÕÇÀÂÊÔÜ][\wÀ-ÿ'’]*"
+_CONN = r"(?:de|del|la|las|los|das|dos|do|da|e|y|von)"
+_ST = (
+    r"(?<![\w/])(?:(?i:calle|cl|cll|carrera|cra|crr|kra|cr|avenida|avda|av|diagonal|diag|dg|transversal|trans|tv|"
+    r"circular|autopista|boulevard|bulevar|blvd|paseo|pasaje|psje|camino|calzada|privada|cerrada|andador|"
+    r"callej[oó]n|jir[oó]n|rua|travessa|alameda|estrada)\b\.?|[Cc]/)[ \t]*"
+)
+_NO = r"(?:(?i:n[oº°]\.?|num(?:ero)?\.?|número|#)[ \t]*)?"
+_GRID = (
+    r"\d{1,3}[A-Za-z]?(?:[ \t]+(?i:bis|sur|norte|este|oeste))?"
+    r"(?:[ \t]+con[ \t]+" + _ST + r"\d{1,3}[A-Za-z]?(?:[ \t]+(?i:bis|sur|norte|este|oeste))?)?"
+    r"[ \t]*" + _NO + r"\d{1,3}[A-Za-z]?(?:[ \t]*(?i:sur|norte|este|oeste|bis))?[ \t]*[-–][ \t]*\d{1,3}"
+)
+_NAME = r"(?:(?:" + _CAP + r"|" + _CONN + r"|\d{1,2}(?=[ \t]+de[ \t]))[ \t]+){0,6}" + _CAP
+_NUM = r"(?:(?i:km)\.?[ \t]*)?(?:[A-Z]\d{1,3}-\d{1,3}|\d{1,5}(?:\.\d)?[A-Za-z]?(?:[ \t]?[-–][ \t]?\d{1,4})?)(?!\d)"
+# Un numero seguido de una unidad ("Camino Inca 4 dias", "Calle Larga 2 veces") no es un numero de casa.
+_UNITS = (
+    r"(?![ \t]*(?:%|(?i:veces|vezes|d[ií]as?|km|kil[oó]metros?|minutos?|min|horas?|h|a[ñn]os?|anos|personas?|pessoas|"
+    r"cuadras?|quadras?|metros?|m|casos?|goles?|gols?|kg|pesos|d[oó]lares|usd|semanas?|meses|mes|ni[ñn]os|heridos?|"
+    r"muertos?|mil|millones|puntos?|pts|partidos?|jogos?|vezes)\b))"
+)
+_COMPLEMENT = (
+    r"(?:,?[ \t]*(?i:apto|apt|apartamento|int|interior|piso|oficina|torre|local|casa|edificio|bloque)\.?"
+    r"[ \t]*[\w\-ºª°]{1,8}){0,3}"
+)
+_CAP2 = r"[A-ZÁÉÍÓÚÑÃÕÇ][\wÀ-ÿ'’]+"  # al menos 2 letras (evita capturar la "D" de "D.C.")
+_HOOD = (
+    r"(?:,?[ \t]*(?i:colonia|col|barrio|bairro|urbanizaci[oó]n|urb|zona)\.?[ \t]+(?:" + _CAP2 + r"|\d{1,2})"
+    r"(?:[ \t]+(?:" + _CONN + r"[ \t]+)?" + _CAP2 + r"){0,2})?"
+)
+_CITY = (
+    r"(?:,[ \t]*" + _CAP2 + r"(?:[ \t]+(?:" + _CONN + r"[ \t]+)?" + _CAP2 + r"){0,2}(?:[ \t]+D\.?[ \t]?C\.?)?)?"
+)
+_ADDRESS = re.compile(
+    r"(?:" + _ST + r"(?:" + _GRID + r"|" + _NAME + r",?[ \t]*" + _NO + _NUM + _UNITS + r"))" + _COMPLEMENT + _HOOD + _CITY
+)
 
 _ner_state = {"nlp": None, "tried": False}
 
@@ -137,6 +180,10 @@ def _ner():
     return _ner_state["nlp"]
 
 
+def _address_enabled() -> bool:
+    return os.getenv("LOCAL_ADDRESS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
 def names_layer_available() -> bool:
     return _ner() is not None
 
@@ -178,6 +225,13 @@ def _spans(text: str) -> list:
 
     for m in _SSN.finditer(text):
         out.append((m.start(1), m.end(1), "ssn", "CRITICAL"))
+
+    if os.getenv("LOCAL_ADDRESS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off"):
+        try:
+            for m in _ADDRESS.finditer(text[:50000]):
+                out.append((m.start(), m.end(), "address", "PRIVATE"))
+        except Exception:
+            pass
 
     try:
         from stdnum import iban as _iban
@@ -235,8 +289,10 @@ def info() -> dict:
         "llm_used": False,
         "text_sent_to_third_party": False,
         "covers": ["national_ids_with_check_digit", "credit_cards", "emails", "phones", "iban", "api_keys_and_secrets"]
-        + (["person_names_latin_scripts"] if names_layer_available() else []),
-        "does_not_cover": ["street_addresses", "dates_of_birth", "free_text_context_such_as_health_details"]
+        + (["person_names_latin_scripts"] if names_layer_available() else [])
+        + (["street_addresses_experimental_partial"] if _address_enabled() else []),
+        "does_not_cover": ["dates_of_birth", "free_text_context_such_as_health_details"]
+        + (["addresses_without_street_word_and_house_number"] if _address_enabled() else ["street_addresses"])
         + ([] if names_layer_available() else ["person_names"])
         + ["person_names_non_latin_scripts"],
         "note": "Detection is rule-based plus an optional small local name model. No detector is perfect: review "

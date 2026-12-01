@@ -3419,7 +3419,7 @@ async def anp_agent_description():
                 "sample": "100 synthetic texts: 90 with planted PII, 10 clean controls (es, pt, ja)",
                 "planted_pii_redacted": "89/90",
                 "clean_controls_flagged": "2/10",
-                "note": "Small synthetic sample, not production traffic. Street addresses next to a document: 2/20 not redacted. X-TB-Mode: local does not cover street addresses."
+                "note": "Small synthetic sample, not production traffic. Street addresses next to a document: 2/20 not redacted. X-TB-Mode: local covers street addresses only experimentally and partially (needs a street word plus a house number)."
             }
         },
         "agent_instructions": {
@@ -3743,7 +3743,8 @@ Measured 2026-11-30 on a small SYNTHETIC sample (not production traffic):
 - Street address next to a document: 2 of 20 not redacted
 - Median latency in default (OpenAI) mode: ~2.9 s from Bogota, network included
 - Local mode (header X-TB-Mode: local): rules + small local name model, milliseconds, no text sent to third parties;
-  does NOT cover street addresses, dates of birth or free-text context
+  street addresses only EXPERIMENTALLY and partially (needs a street word such as calle/carrera/avenida/rua plus a
+  house number; "near the park" style addresses are not detected); does NOT cover dates of birth or free-text context
 
 ## Compliance
 
