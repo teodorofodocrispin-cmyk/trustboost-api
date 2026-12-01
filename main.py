@@ -1312,6 +1312,45 @@ async def increment_paid(tx_hash: str):
         )
         _warn_write_failure("paid_requests", r)
 
+
+def _normalize_direct_tx(tx: str) -> str:
+    """Clave canonica de un hash on-chain: EVM (64 hex, con o sin 0x) en minusculas sin prefijo;
+    Solana (base58, distingue mayusculas) tal cual."""
+    t = (tx or "").strip()
+    h = t[2:] if t.lower().startswith("0x") else t
+    if len(h) == 64 and all(c in "0123456789abcdefABCDEF" for c in h):
+        return h.lower()
+    return t
+
+
+async def claim_direct_payment(tx: str) -> bool:
+    """Marca un pago on-chain DIRECTO (transactionHash) como usado. True solo la PRIMERA vez.
+
+    Sin esto, una misma transferencia valida servia para llamadas ilimitadas durante 7 dias.
+    Usa usdc_used_hashes (PRIMARY KEY tx_hash => el INSERT es atomico: el segundo da 409).
+    FAIL-CLOSED: si Supabase no responde o rechaza la escritura, el pago NO se acepta.
+    """
+    key = _normalize_direct_tx(tx)
+    if not key:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            r = await client.post(
+                f"{SUPABASE_URL}/rest/v1/usdc_used_hashes",
+                headers={**SUPABASE_HEADERS, "Prefer": "return=minimal"},
+                json={"tx_hash": key},
+            )
+    except Exception as e:
+        print(f"[direct-claim] Supabase unreachable ({type(e).__name__}): payment rejected (fail-closed)")
+        return False
+    if r.status_code in (200, 201, 204):
+        return True
+    if r.status_code == 409:
+        print(f"[direct-claim] tx {key[:10]} already used: rejected")
+        return False
+    _warn_write_failure("usdc_used_hashes", r)
+    return False
+
 # ── HELIUS: verificar pago en Solana ───────────────────────
 
 async def helius_verify(tx_hash: str) -> tuple[bool, float]:
@@ -1754,6 +1793,9 @@ async def verify_payment_percall(x_payment: str, price_usdc: str = None, resourc
                 _ok = bool(_res[0]) if isinstance(_res, (tuple, list)) else False
                 _payer = _res[1] if isinstance(_res, (tuple, list)) and len(_res) > 1 else ""
                 if _ok:
+                    # Un pago directo vale UNA llamada: se reclama el hash (atomico, fail-closed).
+                    if not await claim_direct_payment(_tx):
+                        return False, ""
                     print(f"TrustBoost: payment verified via DIRECT on-chain ({_net}) tx={_tx[:12]}")
                     return True, _payer
     except Exception as _e:
