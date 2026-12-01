@@ -3396,7 +3396,7 @@ async def anp_agent_description():
                 "sdk_required": False,
                 "authentication_required": False,
                 "multilingual": True,
-                "on_chain_proof": True,
+                "on_chain_receipt_best_effort": True,
                 "m2m_native": True,
                 "human_intervention_required": False
             }
@@ -3426,9 +3426,10 @@ async def anp_agent_description():
             "protocols": ["solana-usdc", "x402"],
             "x402": {"supported": True, "flow": "autonomous", "human_intervention": False},
             "tiers": {
-                "preview": {"price": 0, "quota": 3, "scope": "per_ip_per_hour", "wallet_required": False},
+                "preview": {"price": 0, "quota": 3, "scope": "per_ip_per_24h", "endpoint": "/sanitize/preview", "max_chars": 500, "wallet_required": False,
+                            "note": "/demo is a separate free endpoint limited to 3 requests per hour for each IP, with input truncated to 500 characters."},
                 "trial": {"price": 0, "quota": TRIAL_QUOTA, "scope": "per_wallet", "tx_hash": "TRIAL"},
-                "paid": {"price_usdc": REQUIRED_PAYMENT_USDC, "quota": PAID_QUOTA, "price_per_call_usdc": 0.0149, "on_chain_proof": True, "network": "solana-mainnet", "payment_address": PAYMENT_WALLET}
+                "paid": {"price_usdc": REQUIRED_PAYMENT_USDC, "quota": PAID_QUOTA, "price_per_call_usdc": 0.0149, "on_chain_receipt_best_effort": True, "network": "solana-mainnet", "payment_address": PAYMENT_WALLET}
             }
         },
         "trust": {
@@ -3436,7 +3437,7 @@ async def anp_agent_description():
             "proof_endpoint": "https://api.trustboost.dev/verify/{anchor_tx}",
             "blockchain": "solana-mainnet",
             "tiers": ["NEW", "ACTIVE", "VERIFIED", "TRUSTED"],
-            "audit_trail": {"raw_input_stored": False, "on_chain_anchor": True, "eu_ai_act_articles": ["Art.12", "Art.13", "Art.26"]}
+            "audit_trail": {"raw_input_stored": False, "on_chain_receipt_best_effort": True, "eu_ai_act_articles_note": "Optional input to your own Art.12/13/26 record-keeping; not a certification."}
         },
         "compliance": {
             "regulations": ["GDPR", "LGPD", "APPI", "CCPA", "EU-AI-Act-2026"],
@@ -3870,7 +3871,7 @@ async def policy():
         "policy_version": "2.6.0",
         "policy_hash": f"sha256:{policy_hash}",
         "terms_url": "https://github.com/teodorofodocrispin-cmyk/TrustBoost-PII-Sanitizer/blob/main/PRIVACY.md",
-        "last_updated": "2026-05-29",
+        "last_updated": "2026-12-01",
         "binding": True,
         "note": "Store this hash. If it changes, re-evaluate before paying."
     })
