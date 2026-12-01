@@ -32,7 +32,7 @@ curl -X POST https://api.trustboost.dev/sanitize/preview \
 }
 ```
 
-3 free previews per IP · no account · no wallet · no setup.
+3 free previews per IP per 24 hours (max 500 characters each) · no account · no wallet · no setup.
 Ready for more? See [Trial mode](#trial) below — 50 free sanitizations with a Solana wallet.
 
 ---
@@ -50,10 +50,10 @@ curl -X POST https://api.trustboost.dev/sanitize/quick \
 ```
 
 - Networks: Base (`eip155:8453`, preferred) or Solana (`solana:5eykt4...`) — auto-detected
-- Verified + settled via [PayAI facilitator](https://facilitator.payai.network)
+- Verified via the CDP or [PayAI](https://facilitator.payai.network) facilitators, or directly on-chain when the request carries a settled `transactionHash`. A direct on-chain payment is valid for **one** call.
 - `X-PAYMENT` header also accepted (x402 v1, legacy)
 - No text or no payment header yet? Returns a standard x402 v2 402 with payment instructions
-- For 10,000+ calls, the [prepaid bundle](#quick-start) (149 USDC) is cheaper per call
+- The [prepaid bundle](#quick-start) (149 USDC for 10,000 calls = about $0.0149 per call) is not cheaper than pay-per-call ($0.01); it only saves you one payment per call
 
 ---
 
@@ -79,11 +79,14 @@ before sending any text to an LLM:
 # Manifest
 curl https://api.trustboost.dev/mcp
 
-# Execute
+# Execute (standard MCP JSON-RPC 2.0)
 curl -X POST https://api.trustboost.dev/mcp \
   -H "Content-Type: application/json" \
-  -d '{"tool": "sanitize_pii", "input": {"text": "My email is john@gmail.com"}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sanitize_pii","arguments":{"text":"My email is john@gmail.com"}}}'
 ```
+
+The older body `{"tool": "sanitize_pii", "input": {...}}` is still accepted. Non-`TRIAL` `tx_hash` values are
+verified against the chain before any call is served.
 
 Compatible with: Claude Code · Cursor · Windsurf · Any MCP-compatible agent
 
@@ -104,6 +107,14 @@ curl -X POST https://api.trustboost.dev/sanitize \
 Trial mode (`tx_hash="TRIAL"`) gives 50 free sanitizations per `wallet_address`.
 Paid mode requires 149 USDC on Solana to the configured payment wallet, which
 unlocks 10,000 sanitizations per transaction signature.
+
+## Local mode (no third-party processing)
+
+Send `X-TB-Mode: local` (or `?mode=local`) and the text is processed only on this server with rules and
+checksum validators (python-stdnum), plus optional Spanish name detection (spaCy `es_core_news_sm`) and an
+**experimental, partial** street-address heuristic. Nothing is sent to OpenAI. The response reports
+`data.engine` with `llm_used: false`. It is a coarser engine than the default one: use it when you must not
+send text to a third party, and check `data.engine` for what it does and does not cover.
 
 ## Response schema (v2.6.0)
 
@@ -236,12 +247,12 @@ identifier so they don't share quota with developer wallets.
 
 ## Versioning
 
-- **2.6** — Proof of Sanitization on Solana via Helius. Every paid sanitization anchored on-chain. Verifiable at `/verify/{anchor_tx}`. x402 native — HTTP 402 with autonomous payment instructions. CORS for browser agents. agent-card.json for Circle Agent Stack discovery.
+- **2.6** — Optional Solana receipt (Memo via Helius) for paid calls, **best-effort**: it can be absent, and its absence does not mean the sanitization failed. When present, verifiable at `/verify/{anchor_tx}`. x402 native — HTTP 402 with autonomous payment instructions. CORS for browser agents. agent-card.json for Circle Agent Stack discovery.
 - **2.5** — Context-Aware Sanitization, Privacy Budget per Agent, TrustBoost Score M2M.
 - **2.2** — server-side redaction enforcer, `redaction_source` telemetry, `unmatched_entities` audit field.
 - **2.3** — Context-Aware Sanitization: `context` field in `/sanitize` (legal/financial/medical/code/general). Adjusts sanitization depth per context type. Adds `context_applied` to response.
 - **2.4** — Privacy Budget per Agent: `agent_budgets` table in Supabase. Operators configure daily limits once, agents operate autonomously within them.
 - **2.5** — TrustBoost Score: `/score/{wallet}` endpoint. M2M trust verification with trust tier (TRUSTED/VERIFIED/ACTIVE/NEW). Aggregated from audit_log.
-- **2.6** — Proof of Sanitization on Solana: every paid sanitization is anchored on-chain via Helius Memo transaction. Verifiable by anyone at `/verify/{anchor_tx}`. Returns `proof_of_sanitization` object with Solscan link.
+- **2.6** — Optional Solana receipt: paid calls may be anchored on-chain via a Helius Memo transaction (best-effort, not guaranteed; the Memo holds only a hash). When present, `proof_of_sanitization` carries a Solscan link and is verifiable at `/verify/{anchor_tx}`.
 - **2.1** — structured `entities` array, server-side deterministic scoring, hardened JSON parsing, improved Japanese 氏名 detection.
 - **2.0** — multilingual prompt rewrite.

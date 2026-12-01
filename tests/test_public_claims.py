@@ -21,6 +21,10 @@ FORBIDDEN = [
     "only PII sanitizer", "The only PII", "Every paid sanitization", "Every sanitization anchored",
     "verifiable forever", "Verifiable forever", "forever.", "uptime_percent", "99.9",
     "enforcement August 2, 2026", "2026-08-02", "Immutable proof", "immutable audit trail", "hash commits input to output",
+    # preview = 3 por IP cada 24 h (el codigo); /demo es otro endpoint (3/hora), no un alias
+    "3 requests per IP per hour", "3 per IP per hour", "3/IP/hour. 500", "Free (3/IP/hour)", "Alias for /sanitize/preview",
+    # el recibo en Solana es opcional y de mejor esfuerzo, no una prueba garantizada
+    "with on-chain proof", "sanitizations + on-chain proof", "proof_of_sanitization_solana",
 ]
 
 
