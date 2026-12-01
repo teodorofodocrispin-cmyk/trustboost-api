@@ -1,6 +1,7 @@
 """Los textos publicos (llms.txt, agent cards, pricing, portada, MCP) no deben afirmar cosas que no medimos
 ni cumplimos: retencion automatica de 90 dias, precision/recall 1.000, 200 ms, "compliant", "never stored"."""
 
+import json
 import os
 import sys
 
@@ -50,6 +51,22 @@ def test_public_docs_have_no_unverified_claims():
                 if f in r.text:
                     bad.append((p, f))
     assert not bad, bad
+
+
+def test_agent_description_receipt_flags_and_preview_scope_are_honest():
+    with TestClient(main.app) as c:
+        raw = c.get("/.well-known/agent-description.json").text
+        j = json.loads(raw)
+        pol = c.get("/policy").json()
+    # el recibo de Solana es opcional y de mejor esfuerzo: no hay claves que lo presenten como garantizado
+    assert '"on_chain_proof"' not in raw and '"on_chain_anchor"' not in raw
+    assert j["capabilities"]["flags"]["on_chain_receipt_best_effort"] is True
+    assert j["trust"]["audit_trail"]["on_chain_receipt_best_effort"] is True
+    assert j["payment"]["tiers"]["paid"]["on_chain_receipt_best_effort"] is True
+    # /sanitize/preview limita 3 por IP cada 24 h y 500 caracteres (demo_router.py)
+    prev = j["payment"]["tiers"]["preview"]
+    assert prev["scope"] == "per_ip_per_24h" and prev["endpoint"] == "/sanitize/preview" and prev["max_chars"] == 500
+    assert pol["last_updated"] >= "2026-12-01"
 
 
 def test_agent_card_declares_third_party_processing_and_measured_numbers():
