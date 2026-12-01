@@ -1067,3 +1067,190 @@ sin audit trail ni anclaje.
 Fix en código: `SUPABASE_HEADERS` usa `SUPABASE_SERVICE_ROLE_KEY` si existe (fallback a `SUPABASE_KEY`); aviso al arrancar
 si el rol del JWT no es service_role; las escrituras rechazadas ahora se imprimen en logs (`[Supabase] write to ... failed`).
 **Acción manual requerida en Render**: definir `SUPABASE_SERVICE_ROLE_KEY` (Supabase → Settings → API → service_role) y redeploy.
+
+---
+
+## Sesiones 2026-11-30 y 2026-12-01 — MCP, modo local, textos honestos, revisión profunda y cierre de fugas (PR #5 a #20)
+
+> Convenciones de esta sección: **Dato** = comprobado (código, consulta de solo lectura, prueba o `curl` ejecutado por Iv);
+> **Inferencia** = deducido sin comprobar en producción; **Duda** = no se sabe. Todas las mediciones usan **datos sintéticos**
+> (ningún texto real de usuarios). Fechas de fusión en UTC; Bogotá es UTC-5.
+
+### Resumen ejecutivo (estado al 2026-12-01, ~17:30 Bogotá)
+- 16 PR fusionados en `trustboost-api` (#5 a #20) y 1 en `TrustBoost-PII-Sanitizer` (#3). Ninguno abierto. Todos los cambios fueron
+  **aditivos o correcciones de honestidad/seguridad**; Iv aprobó y fusionó cada uno y desplegó (autodeploy desde `main`).
+- **Mejoras reales**: MCP conforme a la especificación y sin el hueco de pago; modo local (sin OpenAI); observabilidad de uso
+  (`request_meta`); cierre del reuso de pagos on-chain directos; preview acotado; textos públicos alineados con lo que se mide y se cumple.
+- **Lo que sigue sin comprobarse**: (1) el anclaje en Solana nunca se ha visto funcionar en producción (0 anclajes en `audit_log`);
+  (2) el cierre del reuso de pago directo solo está probado con la cadena simulada, no con un pago real; (3) ningún pago real
+  ha quedado registrado todavía en esta base de datos (`paid_requests` = 0).
+- Suite de pruebas (medida el 2026-12-01 sobre `main` + esta rama de documentación): **186 passed, 7 skipped**.
+
+### 1. Línea de tiempo de PR (trustboost-api)
+| PR | Fusionado (UTC) | Qué hace | Cambia comportamiento público |
+|---|---|---|---|
+| #5 | 2026-11-30 15:25 | `request_meta`: tabla nueva + middleware en segundo plano (método, path sin query, status, hash de IP, user-agent, referer, bandera de cabecera de pago) | No |
+| #6 | 2026-11-30 19:02 | `request_meta.duration_ms` (migración aditiva) | No |
+| #7 | 2026-11-30 19:03 | Capa 1 "en sombra" (`shadow_layer1.py`): compara reglas deterministas con el motor actual. **Apagada por defecto** | No |
+| #8 | 2026-11-30 19:03 | Pre-enmascarado de documentos antes de OpenAI (`layer1_premask.py`). **Apagado por defecto** | No (por defecto) |
+| #9 | 2026-11-30 19:30 | MCP fase 3: `inputSchema`, `ping`, 202 en notificaciones | Sí, para cumplir la especificación |
+| #10 | 2026-11-30 19:34 | MCP: cierra el bypass de pago con `tx_hash` inventado | **Sí**: un `tx_hash` falso ahora da error |
+| #11 | 2026-11-30 22:31 | MCP: mensajes de error de pago distintos (no verificado / cuota agotada / trial) | Sí (solo mensajes) |
+| #12 | 2026-11-30 21:03 | Modo local `X-TB-Mode: local` (sin OpenAI): reglas + validadores de dígito verificador | Solo si se pide la cabecera |
+| #13 | 2026-11-30 21:05 | Modo local: capa de nombres con spaCy + `es_core_news_sm` | Solo modo local |
+| #14 | 2026-11-30 21:09 | Modo local: no redactar saludos como nombres ("Hola") | Solo modo local |
+| #15 | 2026-11-30 22:33 | Textos públicos honestos (solo lo que se mide y cumple) | Textos |
+| #16 | 2026-11-30 22:51 | Textos 2: anclaje Solana "best-effort", sin uptime inventado, sin fechas obsoletas | Textos |
+| #17 | 2026-12-01 01:02 | Modo local: heurística **experimental** de direcciones (calle + número de casa) | Solo modo local |
+| #18 | 2026-12-01 21:54 | Pago directo de un solo uso + preview endurecido | **Sí** (seguridad) |
+| #19 | 2026-12-01 22:00 | Textos: límites del preview, recibo Solana opcional, bundle, MCP, modo local | Textos y `/health` |
+| #20 | 2026-12-01 22:21 | `agent-description.json` y `/policy`: claves veraces | JSON público |
+
+### 2. Detalle por bloque
+
+#### 2.1 Observabilidad: `request_meta` (#5, #6)
+- Tabla `public.request_meta` (migraciones `2026-11-30_request_meta.sql` y `..._request_meta_duration`; **ya aplicadas**). RLS activo, política
+  `service_role_only`. Guarda: método, path (sin query), status, `ip_hash` (SHA-256 de sal + IP, truncado a 16 hex, con `IP_HASH_SALT`), user-agent y referer
+  (cortados a 200 caracteres), `has_payment`, `duration_ms`. **Nunca el body ni la IP en claro.**
+- Seguridad operativa: escritura en segundo plano; si falla solo imprime aviso; si la tabla no existe se apaga sola hasta el reinicio;
+  tope `REQUEST_META_MAX_PER_HOUR` (3000); interruptor `REQUEST_META_ENABLED=false`. Omite `/health` y `/favicon.ico`.
+- **Dato** (consulta de solo lectura, 2026-12-01): 3,004 filas desde 2026-11-30 15:26 UTC, 382 hashes de IP distintos y **1** petición con
+  cabecera de pago. **Inferencia**: casi todo el tráfico es sondeo/descubrimiento, no uso de pago.
+- **Dato**: Iv confirmó (2026-12-01) que `IP_HASH_SALT` **sí está definida** en Render. Un hash de IP sigue siendo pseudónimo, no anónimo.
+- **Inferencia/limitación**: la IP sale de `X-Forwarded-For` (primer valor), que un cliente puede falsificar; se desconoce qué añade Render al final de la cadena.
+
+#### 2.2 Capa 1 en sombra y pre-enmascarado (#7, #8) — **dormidos**
+- `shadow_layer1.py`: detectores deterministas (forma + dígito verificador con `python-stdnum==2.2`) para CPF, CNPJ, CUIT, RUT, NIT, CURP, My Number y
+  tarjeta (tarjeta, My Number y NIT exigen palabra de contexto cercana). Un hook de una línea en `/sanitize` (`shadow_layer1.observe(...)`) cuenta, sin
+  guardar texto, cuántos identificadores detecta la capa que el motor actual no ve (`l1_only`).
+- **Interruptor**: `SHADOW_L1_ENABLED` (apagado por defecto), tope por hora 2000. La migración `migrations/2026-11-30_engine_shadow.sql` **NO está aplicada**
+  (**Dato**: la tabla `engine_shadow` no existe en Supabase), así que aunque se activara no escribiría nada.
+- `layer1_premask.py`: con `PREMASK_L1_MODE` = `off` (defecto) | `header` (solo con `X-TB-Premask: 1`) | `all`, tarjetas y documentos validados se reemplazan
+  por `[REDACTED]` en la copia que va al modelo; la salida y las entidades finales son idénticas (hay prueba). **Duda**: no se sabe si Iv puso esa variable en Render.
+- **Riesgo sin medir**: cambiar lo que ve el modelo puede cambiar cómo detecta nombres y direcciones del mismo texto; por eso se planteó probar A/B con
+  `measure_mixed.py` (30 textos sintéticos) en modo `header` antes de considerar `all`. No se ha hecho.
+
+#### 2.3 MCP (#9, #10, #11) — `mcp_router.py`
+- Cada herramienta devuelve `inputSchema` (exigido por la especificación; el SDK oficial de TypeScript 1.32.2 rechazaba `tools/list` sin él) **además** de
+  `input_schema` (se conserva). `ping` responde vacío. `notifications/*` responde 202 sin cuerpo. Validado contra los SDK oficiales de Python 2.3.0 y TypeScript 1.32.2.
+- **Hueco de pago cerrado (#10)**: antes, en `_execute_sanitize`, cualquier `tx_hash` distinto de `"TRIAL"` se saltaba la cuota y la verificación (un hash inventado daba
+  servicio gratis y gasto de OpenAI). Ahora sigue el mismo camino que `/sanitize` pagado: reuso → cuota → verificación on-chain (Base o Solana) → registro → conteo.
+  Error `-32000` con la dirección de pago. Se conservan mayúsculas/minúsculas del hash (Solana distingue); `tx_hash` vacío cae en TRIAL con cuota.
+- Mensajes distintos (#11): pago no verificado, cuota pagada agotada, trial agotado. `payment_address` sigue a `main.PAYMENT_WALLET`.
+- El formato antiguo `{"tool": ..., "input": ...}` **sigue aceptado** (compatibilidad). El estándar es JSON-RPC 2.0 (`tools/call`).
+- **Verificado en vivo** por Iv (2026-11-30): `tx_hash` falso → error de pago; respuesta de `tools/list` correcta.
+- Explicación del log `POST /mcp 200/202/200`: handshake (`initialize`, notificación, `tools/list`) de un bot o directorio; no consume cuota.
+
+#### 2.4 Modo local (#12, #13, #14, #17) — `local_engine.py`
+- Activación: cabecera `X-TB-Mode: local` o `?mode=local`. Sin ella todo funciona como antes (OpenAI, `gpt-4o-mini`). Pasa por el mismo control de TRIAL/pago.
+  La respuesta declara `data.engine` (`llm_used: false`, `text_sent_to_third_party: false`, qué cubre y qué no).
+- Cubre (reglas, sin red): documentos con dígito verificador (CPF, CNPJ, CUIT, RUT, NIT, CURP, My Number), tarjetas (prefijo + Luhn), correos, teléfonos
+  (con +país o contexto), IBAN, SSN con contexto, llaves API (incluidas GitHub), JWT y llaves privadas PEM.
+- Nombres (#13/#14): spaCy 3.8.18 + `es_core_news_sm` (pequeño). Interruptor `LOCAL_NER_ENABLED=false`. Lista de exclusión para que no se redacten saludos.
+  **Dato** (medición local): pico de memoria ~205 MB en Render con el modelo pequeño (límite del plan: 512 MB).
+- Direcciones (#17), **experimental y parcial**: calle + número de casa (palabras de vía en ES/PT, rejilla colombiana "Calle 98 # 8-99", complemento
+  apto/piso/torre, barrio/colonia, ciudad). Interruptor `LOCAL_ADDRESS_ENABLED=false`. Con filtro de unidades ("Camino Inca 4 días", "Calle Larga 2 veces" no se redactan).
+  Falso positivo conocido y aceptado: "Calle Pacífico 2024". Direcciones sin palabra de vía o sin número **no** se cubren (y `data.engine` lo declara).
+- **Mediciones sintéticas** (no tráfico real): documentos 2/48 siguen en la salida (My Number sin contexto: decisión de diseño por falsos positivos); controles limpios
+  0/10 con falso positivo; textos "trampa" (1,000 por tipo): 16 dígitos que empiezan en 4 o 5 → 5.7 % marcados por error (prefijo + Luhn), 9–11 dígitos → 1.0 %;
+  latencia ~3 ms por texto; nombres latinos: el modelo pequeño deja 4/20 sin redactar, el mediano 0/20 (no desplegado).
+- **Limitación honesta de la prueba de direcciones**: el conjunto "held-out" (39 positivos, 30 negativos, 3 difíciles) lo escribió Claude conociendo la regex, **no es un
+  benchmark ciego**; la prueba de falsos positivos con texto ajeno fue débil (63 documentos, casi todos en inglés, 0 aciertos).
+- Peso en dependencias: `spacy==3.8.18` y el wheel de `es_core_news_sm-3.8.0` en `requirements.txt`; `python-stdnum==2.2`.
+
+#### 2.5 Seguridad de pagos y preview (#18) — hallazgo de la revisión profunda
+- **Hallazgo (Dato, probado en local con la cadena simulada)**: en `verify_payment_percall`, la ruta de pago directo por `transactionHash` verificaba la transferencia en la
+  cadena pero **no registraba el hash**: el mismo envelope dio 200, 200, 200 y gastó 3 llamadas a OpenAI. Además valía **cualquier** transferencia USDC ≥ $0.01 a `WALLET_BASE`
+  (wallet compartida con VeraData/Intelica) de los últimos 7 días, sin comprobar quién pagó ni para qué producto.
+- **Arreglo**: `claim_direct_payment()` reclama cada hash en `usdc_used_hashes` (ya existía, `PRIMARY KEY (tx_hash)` ⇒ INSERT atómico; 409 en el segundo uso). **Falla cerrado**
+  (si Supabase no responde o rechaza, el pago no se acepta). EVM se normaliza (minúsculas, sin `0x`); Solana (base58) se deja tal cual. Sin migración.
+- **Preview** (`demo_router.py`): se elimina `asyncio.sleep(14400)` (mantenía conexión y memoria 4 horas en cooldown; ahora 429 inmediato + `Retry-After`); tope de 500 caracteres
+  (`PREVIEW_MAX_CHARS`, 413); tope global de 200 previews/hora (`PREVIEW_GLOBAL_PER_HOUR`) contra rotación de IPs falsas; `_rate_store` acotado a 5000 entradas; la IP ya no se imprime en logs.
+- **Verificado en vivo** por Iv (2026-12-01): texto de 600 caracteres → 413; preview normal → 200 con `[REDACTED]` y `requests_remaining: 2`.
+- **NO verificado**: el cierre del reuso con un pago real (costaría $0.01; opcional). Pruebas: `tests/test_urgent_fixes.py` (15).
+- **Límites conocidos, no resueltos**: (a) un pago reclamado cuyo texto resulte inválido (p. ej. >10,000 caracteres en `/sanitize/quick`) queda consumido; (b) un hash de bundle (149 USDC)
+  podría usarse una vez como pago por llamada (tablas distintas) y, más en general, el hash de bundle es un "bearer token" no atado al pagador; (c) **Inferencia**: la ruta directa de
+  Solana probablemente no funciona (compara `destination`, que es una cuenta de token, con la wallet) y nunca se probó en mainnet; (d) la IP sigue saliendo de `X-Forwarded-For`.
+
+#### 2.6 Textos públicos honestos (#15, #16, #19, #20)
+- Se retiró o corrigió, en `llms.txt`, `llms-full.txt`, `pricing.md`, agent cards, portada, MCP manifest, `agent-description.json`, `/policy` y README: retención automática de 90 días,
+  precisión/recall 1.000, ~200 ms, "never stored", "only PII sanitizer", "Every paid sanitization anchored", "verifiable forever", `uptime_percent`/99.9, fecha "2026-08-02" del EU AI Act,
+  "Immutable proof", "EU AI Act compliant", "hash commits input to output", `proof_of_sanitization_solana` (ahora `solana_receipt_best_effort`), `on_chain_proof`/`on_chain_anchor` (ahora
+  `on_chain_receipt_best_effort`), "bundle más barato" (es $0.0149/llamada > $0.01), preview "3 por hora" (es 3 por IP cada 24 h; `/demo` es otro endpoint: 3/hora, trunca a 500).
+- Ahora se afirma solo lo comprobado: cifras medidas (89/90, 2/10, p50 ≈2.9 s), tratamiento por terceros (OpenAI en modo por defecto: sin entrenamiento por defecto, logs de abuso hasta 30 días),
+  retención real ("sin borrado automático todavía"), recibo de Solana "opcional y de mejor esfuerzo".
+- `tests/test_public_claims.py` mantiene una lista de **frases prohibidas** y comprueba el agent-description; evita que las afirmaciones viejas vuelvan.
+- **Compatibilidad**: cambian nombres de claves en `/health` y en `agent-description.json`. No hay consumidores conocidos (**Duda**: algún directorio externo podría leerlas).
+- `/policy`: `last_updated` ahora `2026-12-01`; `policy_hash` **no cambió** (`sha256:a8f231b9…7dfb`), porque `policy_text` no se tocó. **Verificado en vivo** por Iv.
+- Fechas del EU AI Act (fuentes públicas consultadas el 2026-11-30; no se guardó la lista exacta): las obligaciones de alto riesgo del Anexo III pasaron de 2 ago 2026 a 2 dic 2027 y las del Anexo I a
+  2 ago 2028. Los textos públicos ya **no** citan fechas; remiten al calendario oficial. Revisar antes de volver a afirmar cualquier fecha.
+
+#### 2.7 Repositorio de documentación `TrustBoost-PII-Sanitizer` (PR #3, fusionado 2026-12-01)
+- `.cursor/rules` fallaba **en abierto** (devolvía el texto original si la API fallaba): ahora `raise_for_status()` con `timeout=30`; `AGENTS.md` añade "fail closed".
+- Pesos de `safety_score` corregidos (eran 1.0/0.6/0.2): **0.40 / 0.20 / 0.05 por entidad, tope 1.0**.
+- README, PRIVACY.md **v5.0**, index.html, manifiestos y SKILL (×2) alineados: sin F1 1.000, ~200 ms, SLA 99.9 %, "inmutable/para siempre", HIPAA ni "EU AI Act compliant"; se quitó la cuenta
+  regresiva al 2 ago 2026; `health.json` ya no inventa uptime. Se añadió `LICENSE` (MIT) que faltaba aunque se afirmaba MIT. Pendiente de confirmar por Iv: titular y año del LICENSE.
+- PRIVACY v5.0 declara: OpenAI en modo por defecto, modo local, retención real, `request_meta`, que **el output guardado puede contener PII que el detector no vio**, recibo opcional y que no hay DPA
+  firmado por defecto. Nota: `/policy` apunta a ese PRIVACY.md como `terms_url`.
+
+### 3. Estado de datos (Supabase `furzsqnvoydwwdartkgt`, solo SELECT, 2026-12-01)
+- `audit_log` 263 filas (248 TRIAL, 15 A2A), **0 anclajes**; `paid_requests` 0; `used_tx` 0; `usdc_used_hashes` 0.
+- RLS activo en las 13 tablas base de la aplicación (comprobado el 2026-12-01).
+- `demo_requests`: 19 filas, 10 hashes distintos, último uso 2026-11-11 (casi sin uso).
+- Tablas de `polar_payments` (de otros proyectos compartidos) ya **borradas por Iv**; se comprobó que el código no depende de ellas.
+- Tablas sobrantes del pivote a scanner (septiembre), **sin tocar y sin borrar**: `badge_scans`, `paid_reports`, `research_scans`, `scan_requests`. Borrarlas solo con confirmación explícita de Iv.
+- El anclaje: `anchor_proof_on_solana` falló el 2026-07-17 (blockhash `str` vs `Hash` de solders); el arreglo es del 2026-10-28 (`e317c6e`) y **nunca se ha visto funcionar**. Solo se ejecuta si
+  `license_type != "TRIAL"`; la ruta A2A registra licencia "A2A" y nunca ancla. El pago que Iv probó "hace meses y funcionó" fue el de $0.01 en Base, no el anclaje.
+  Para comprobarlo hace falta la **dirección pública** de la wallet de servicio (saldo de SOL para comisiones) o la firma de un anclaje antiguo. Nunca pedir la clave privada.
+
+### 4. Revisión profunda de ambos repositorios (2026-12-01) — resultados
+- **Retractación (error propio)**: un primer análisis concluyó "historial reescrito, 22 commits perdidos". Era un artefacto de un **clon superficial** (shallow). Con el historial completo: 329 commits
+  desde 2026-04-27 y 19 merges de PR en `main` (el último, #20), historia coherente. Algunos hashes citados en entradas antiguas de este archivo pueden
+  pertenecer a otros repositorios o a ramas rebaseadas; no se auditó uno por uno (**Duda**, cosmético).
+- Escaneo de secretos del árbol y de todo el historial de ambos repos: **limpio** (solo la llave de ejemplo de AWS y una llave PEM de prueba). El token de GitHub que se había comprometido ya fue **rotado** por Iv.
+- Verificado correcto: el chequeo `X-FLUXA-SECRET` (un secreto vacío da `False`; no se puede igualar con una cabecera vacía).
+- Corregido: ver 2.5 (reuso de pago, preview), 2.6 (textos) y 2.7 (repo de docs).
+- Pendiente menor: `PAYMENT_WALLET` se redefine con una dirección Solana fija en el código (línea ~187 de `main.py`) y pisa la variable de entorno; comparación de `X-FLUXA-SECRET` no es de tiempo constante;
+  `/demo` toma la IP de `request.client.host`; README/CONTEXT contienen notas internas en un repo público (decisión de Iv: ver abajo).
+
+### 5. Errores propios que se corrigieron durante estas sesiones
+- Una cifra mal citada ("99 de 100") se corrigió a la real: **89/90** plantados redactados, 2/10 controles marcados, p50 ≈2.9 s.
+- Se dijo que la prueba mostraba que el anclaje "podría funcionar"; CONTEXT.md demostró que falló el 17-jul y nunca se revalidó.
+- El conjunto de direcciones "held-out" no era ciego (ver 2.4). La lista de "frases prohibidas" de las pruebas atrapó restos que se nos habían escapado (p. ej. claves JSON, una nota propia).
+- El primer análisis de historial (clon superficial) fue erróneo y se retiró (ver 4).
+
+### 6. Decisiones de Iv en estas sesiones
+- Sin cambios de presupuesto: **no** subir Render a $25; el plan actual (Starter, 512 MB) es el límite de diseño (por eso el modelo de nombres es el pequeño).
+- Contacto público (correo personal) **se deja sin cambiar "por ahora"**.
+- No se hace prueba de pago para el anclaje ("eso lo hice hace meses y funcionó").
+- Tablas `polar_payments` eliminadas por él; token rotado; `IP_HASH_SALT` definida; PR #3 de documentación fusionado.
+- Regla permanente: Claude abre PR; Iv decide, fusiona y despliega. Nada se borra de Supabase sin confirmación; cambios aditivos; solo SELECT sobre su base de datos.
+
+### 7. Pendientes (por prioridad)
+1. **Verificar el anclaje en Solana** (necesita la dirección pública de la wallet de servicio). Hasta entonces el recibo está descrito como "opcional y de mejor esfuerzo".
+2. Decidir si se hace una **prueba de pago real de $0.01** para confirmar que el reuso queda bloqueado.
+3. Revisar y, si se quiere, **borrar** las 4 tablas sobrantes del scanner (auditoría de solo lectura primero).
+4. Decidir si la ruta de pago directo de Solana se arregla o se desactiva (hoy probablemente no funciona), y si el hash de bundle debe atarse al pagador.
+5. Activar o descartar `SHADOW_L1_ENABLED` / `PREMASK_L1_MODE` (requiere aplicar `engine_shadow` y medir A/B antes de tocar el motor).
+6. Confirmar titular y año del `LICENSE`; decidir si el repo se mantiene público con notas internas en `CONTEXT.md`.
+7. Futuro (si hay ingresos): capa de nombres mayor (p. ej. un modelo de NER más preciso) y un plan de Render con más memoria.
+
+### 8. Variables de entorno y migraciones relevantes
+| Nombre | Efecto | Defecto |
+|---|---|---|
+| `SUPABASE_SERVICE_ROLE_KEY` | Escrituras con rol correcto (si falta, las tablas con RLS rechazan escrituras) | requerida |
+| `IP_HASH_SALT` | Sal del hash de IP de `request_meta` | definida en Render |
+| `REQUEST_META_ENABLED` / `REQUEST_META_MAX_PER_HOUR` | Interruptor y tope de `request_meta` | `true` / 3000 |
+| `SHADOW_L1_ENABLED` | Capa 1 en sombra (necesita tabla `engine_shadow`, no aplicada) | apagado |
+| `PREMASK_L1_MODE` | `off` / `header` / `all` | `off` |
+| `LOCAL_NER_ENABLED` / `LOCAL_ADDRESS_ENABLED` | Nombres y direcciones del modo local | encendidos |
+| `PREVIEW_MAX_CHARS` / `PREVIEW_GLOBAL_PER_HOUR` | Tope de caracteres y tope global del preview | 500 / 200 |
+
+Migraciones: `2026-11-30_request_meta.sql` y `..._request_meta_duration` (aplicadas); `2026-11-30_engine_shadow.sql` (**no aplicada**).
+
+### 9. Notas operativas para quien continúe
+- Los PR se abren con la API REST (`gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=main -F body=@archivo`); `gh pr create` falla (GraphQL bloqueado).
+- Para analizar historia use clones **completos** (`git fetch --unshallow`); un clon superficial produce conclusiones falsas.
+- El entorno de Claude no alcanza `api.trustboost.dev`; las comprobaciones en vivo las ejecuta Iv con `curl` y pega la salida. Copiar solo el comando, sin las palabras explicativas.
+- Un complemento de privacidad del entorno impide ciertos comandos de shell que lean `main.py` (contiene un dato personal): usar las herramientas Read/Grep/Edit para ese archivo.
+- Verificación recomendada tras cualquier despliegue: `curl -s https://api.trustboost.dev/health` y la comprobación específica del cambio.
