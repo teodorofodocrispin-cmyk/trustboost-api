@@ -1291,3 +1291,57 @@ Migraciones: `2026-11-30_request_meta.sql` y `..._request_meta_duration` (aplica
 - Iv borró `~/.cache/huggingface/hub` (blobs y los dos modelos), liberando ≈3.8 GB (`~/.cache` pasó de 4.0 GB a 201 MB). Los modelos se vuelven a descargar si se repite la prueba.
 - Queda `~/Downloads/venv_modelos` (1.0 GB), a decisión de Iv; se recrea con `python3 -m venv venv_modelos` y `pip install "gliner2[local]"`.
 - Sin tocar: `~/.npm` (3.6 GB, caché de npm; no cambió ayer) y `~/Supabase-Backups` (copias de la base de datos).
+
+---
+
+## Anexo 2026-12-01 (noche) — Issue #2033 de Ruflo: revisión del plugin, correcciones y mediciones reales
+
+> Convenciones: **Dato** = código leído, salida pegada por Iv o dato público; **Inferencia** = deducido; **Duda** = no se sabe.
+> Las mediciones usan un corpus **sintético escrito por el autor del plugin (no ciego)**, 10 textos por celda: son humo, no un benchmark independiente.
+
+### Contexto del issue (Dato)
+- Issue `ruvnet/ruflo#2033`, abierto por la cuenta de Iv el 2026-05-17: propuesta de un plugin de TrustBoost para el enjambre de agentes de Ruflo.
+- 2026-05-17: el mantenedor (`ruvnet`) respondió "Go for it" con un alcance **pequeño**: plugin `@claude-flow/plugin-trustboost-pii` (no dependencia del núcleo), una herramienta primero (`trustboost_sanitize`), endpoint configurable, falla cerrado si el servicio no responde, humo en CI y una evaluación comparada con corpus positivos/negativos por idioma. Objetivo declarado: recall ≥ 0.95 y falsos positivos ≤ 0.05 en LATAM/JP frente al regex de `@claude-flow/aidefence`.
+- 2026-05-26: un comentario de Iv amplió la propuesta con afirmaciones que hoy no se sostienen: "EU AI Act compliant (enforcement August 2, 2026)", "Proof of Sanitization anchored on Solana", "x402 compatible — autonomous USDC payment", "8 languages" (con lista de 9) y "19 PII types", además de "smoke 12/12".
+- 2026-11-18: un triaje automático del repo de Ruflo lo marcó **"needs human input"**: señaló justo ese crecimiento (anclaje en Solana y pagos autónomos = mayor costo de confianza), que no ha aterrizado código en Ruflo y que un mantenedor debe decidir si se sigue. No hay respuesta humana posterior conocida.
+- Error propio: al principio asumí que el comentario enlazado era el "Go for it"; era el triaje. Corregido al leer el hilo completo.
+
+### Hallazgos de la revisión del repo `ruflo-plugin-trustboost-pii` (Dato, 2026-12-01)
+1. La métrica de recall estaba **invertida**: `safetyScore` es un puntaje de **riesgo** (0 = limpio), pero las pruebas contaban `score < 1.0` como "detectado"; pasaban aunque no se detectara nada (también los pasos 3–5 del humo). El "12/12" no demostraba detección.
+2. La tabla "regex baseline" del README estaba escrita a mano; nunca se ejecutó contra `PII_PATTERNS` de aidefence.
+3. Todos los usuarios compartían la wallet de prueba `ruflo-agent` (50 llamadas para todos); al agotarse, el plugin bloqueaba todo.
+4. El README prometía `failOpen: true`, que no existía; el paso 7 del humo no probaba el plugin; los falsos positivos solo contaban `CRITICAL`.
+5. `TRUSTBOOST_API_KEY` en realidad se envía como `tx_hash` (no es una clave secreta); inconsistencias de versión/idiomas/endpoint; palabras clave `gdpr` y `eu-ai-act`; faltaba aviso de que el texto va a OpenAI en modo por defecto.
+6. **Bueno**: el código no tenía nada de Solana, x402 ni pagos; esas afirmaciones existían solo en el comentario del 26 de mayo.
+7. **Nota de diseño (API)**: `entities[].redacted_text` devuelve el **valor original** eliminado. El plugin ya no lo expone por defecto (`TRUSTBOOST_INCLUDE_VALUES=true` para activarlo). Pendiente decidir si la API debe seguir devolviéndolo.
+
+### Cambios en el plugin (4 PR en `teodorofodocrispin-cmyk/ruflo-plugin-trustboost-pii`, todos fusionados por Iv el 2026-12-01 hora de Bogotá)
+- **#1** corrección de fondo: salida con `blocked`/`reason`; fail-closed también ante errores HTTP y respuestas mal formadas; `failOpen` real (entrada o `TRUSTBOOST_FAIL_OPEN`); wallet de prueba derivada por máquina (o `TRUSTBOOST_WALLET_ID`); `TRUSTBOOST_MODE=local` (cabecera `X-TB-Mode: local`); configuración leída en cada llamada; 15 pruebas offline con `fetch` simulado; humo que ejercita `dist/`; script de evaluación `scripts/eval-contrastive.mjs` + corpus `eval/corpus.mjs` (60 positivos + 60 negativos: EN-US, ES-MX, ES-AR, PT-BR, JA, DE); README sin afirmaciones sin respaldo y con sección de manejo de datos; versión `1.0.0-alpha.3`. **No se publicó nada en npm.**
+- **#2** primeros resultados reales + el script lista cada negativo que el servicio cambió. **#3** segunda corrida y la nota de que el modo por defecto no es determinista. **#4** tercera corrida con falsos positivos itemizados.
+- Definiciones del script: "detectado" = ningún secreto del positivo queda en la salida; "falso positivo" = la salida difiere de la entrada; el baseline cuenta "marcado" si algún regex coincide (más generoso). Regex baseline = los 6 `PII_PATTERNS` de aidefence (commit `d767901…`, MIT).
+
+### Resultados medidos por Iv en su Mac (Dato; UTC 2026-12-02)
+| Modo / corrida | Recall TrustBoost | Falsos positivos TrustBoost |
+|---|---|---|
+| Por defecto, corrida 1 (02:14) | 59/60 = 98 % (IC 95 %: 91–100) — DE 9/10 | 3/60 = 5 % (2–14) — ES-AR 2, PT-BR 1 |
+| Por defecto, corrida 2 (02:38) | 60/60 = 100 % (94–100) | 2/60 = 3 % (1–11) — ES-AR 1, PT-BR 1 |
+| Por defecto, corrida 3 (02:51) | 59/60 = 98 % (91–100) — DE 9/10 | 2/60 = 3 % (1–11) — ES-AR 1, PT-BR 1 |
+| Local (`TRUSTBOOST_MODE=local`) | 25/60 = 42 % (30–54) | 8/60 = 13 % (7–24) — DE 4/10 |
+| Regex aidefence (determinista) | 17/60 = 28 % (19–41) | 0/60 (0–6) |
+
+- **Dato**: en la corrida 3 los dos negativos cambiados fueron identificadores-lookalike puestos a propósito: `La factura A 0001-00012345` (ES-AR) y `Código de rastreio BR123456789` (PT-BR), ambos → `[REDACTED]`. El positivo con secreto restante fue `Geburtsdatum 14.03.1985, Name Markus Fischer.` (DE), el mismo texto que falló en la corrida 1 (no se sabe si quedó la fecha o el nombre).
+- **Lectura honesta**: el modo por defecto **no es determinista** (mismo corpus, resultados distintos); en total cumple recall ≥ 0.95 en las tres corridas y falsos positivos ≤ 5 %, pero **por idioma el objetivo de falsos positivos no se cumple** (con 10 negativos un solo error ya es 10 %) y los lookalikes siguen siendo una debilidad real. Con 10 negativos por idioma ese objetivo no se puede probar de forma significativa (harían falta ≥ 40 por idioma).
+- **Modo local**: no sirve como sustituto del modo por defecto. Cinco identificadores del corpus tienen dígito verificador inválido (comprobado con `python-stdnum`: CPF 321.654.987-00, CUIT 20-12345678-9, CUIL 27-28901234-5, My Number 123456789012, CURP GARJ900215HDFRLN09) y el modo local los rechaza por diseño; el RFC mexicano no está cubierto en modo local. Parte de su mal resultado es artefacto de los datos sintéticos; **no se volvió a medir con números válidos**.
+- **Inferencia**: las 4 corridas (≈480 llamadas) crearon filas nuevas en `audit_log` con wallets `ruflo-eval-<idioma>-<id>` y `ruflo-smoke-*`; no se comprobó en la base de datos.
+
+### Respuesta en el issue (según Iv)
+- Iv informó el 2026-12-01 (noche) que envió un mensaje al issue #2033. Claude le había redactado un borrador que retiraba "EU AI Act compliant", el anclaje en Solana, el pago autónomo, "19 tipos / 8 idiomas" y "12/12", reconocía la métrica invertida, resumía las tres corridas y las cifras del regex y mantenía el alcance en la sola herramienta `trustboost_sanitize`. **Duda**: Claude no vio el texto final publicado ni pudo confirmar el comentario; la página que pudo leer no mostraba comentarios posteriores al triaje (lectura truncada o en caché).
+- No se ha abierto PR en `ruvnet/ruflo`. Sigue pendiente la decisión humana del mantenedor.
+
+### Pendientes de este frente
+1. Ampliar el corpus a ≥ 40 negativos por idioma, incluir una categoría explícita de lookalikes, y repetir cada modo varias veces antes de afirmar ninguna tasa.
+2. Reevaluar el modo local con identificadores sintéticos de dígito verificador válido (generables con `python-stdnum`).
+3. Averiguar qué parte del texto alemán queda sin redactar y por qué se redactan facturas y códigos de rastreo.
+4. Decidir si la API debe seguir devolviendo `redacted_text` (valor original) en `entities`.
+5. Esperar la respuesta del mantenedor antes de cualquier PR en Ruflo; no publicar el plugin en npm sin decisión de Iv. Confirmar titular y año de `LICENSE` en ambos repos.
+6. Higiene en la Mac: un `npm install` ejecutado por error en `~` añadió 4 paquetes a `~/node_modules` (sin borrar nada).
